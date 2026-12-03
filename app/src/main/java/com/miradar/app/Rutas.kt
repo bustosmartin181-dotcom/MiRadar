@@ -74,7 +74,7 @@ private fun JSONObject.txt(k: String): String? =
  */
 object Rutas {
     private const val URL_RUTAS = "http://adsb.im/api/0/routeset"
-    private const val AGENTE = "MiRadar/1.4 (app personal; +https://github.com/bustosmartin181-dotcom/MiRadar)"
+    private const val AGENTE = "MiRadar/1.5 (app personal; +https://github.com/bustosmartin181-dotcom/MiRadar)"
     private const val ESPERA_MS = 31_000L
     private const val OLVIDAR_MS = 30 * 60 * 1000L
 
@@ -98,15 +98,17 @@ object Rutas {
         val cuerpo = JSONObject().put("planes", JSONArray().apply {
             faltan.forEach { put(JSONObject().put("callsign", it.vuelo).put("lat", it.lat).put("lng", it.lon)) }
         }).toString()
-        val respuesta = runCatching { postear(cuerpo) }.getOrNull() ?: return false
+        // primero por el Worker (tiene memoria compartida); si falla, directo a adsb.im
+        val respuesta = Fuentes.urlWorker?.let { w -> runCatching { postear("$w/rutas", cuerpo) }.getOrNull() }
+            ?: runCatching { postear(URL_RUTAS, cuerpo) }.getOrNull() ?: return false
         val rutas = runCatching { parsearRutas(respuesta) }.getOrDefault(emptyList())
         rutas.forEach { conocidas[it.vuelo.uppercase()] = it }
         faltan.forEach { a -> val v = a.vuelo!!.uppercase(); if (!conocidas.containsKey(v)) sinRuta[v] = ahora }
         rutas.isNotEmpty()
     }
 
-    private suspend fun postear(cuerpo: String): String = withContext(Dispatchers.IO) {
-        val con = URL(URL_RUTAS).openConnection() as HttpURLConnection
+    private suspend fun postear(direccion: String, cuerpo: String): String = withContext(Dispatchers.IO) {
+        val con = URL(direccion).openConnection() as HttpURLConnection
         try {
             con.requestMethod = "POST"
             con.doOutput = true

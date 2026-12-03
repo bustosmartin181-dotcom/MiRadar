@@ -19,8 +19,57 @@ object Fuentes {
     private fun urlFi(lat: Double, lon: Double, nm: Int) =
         String.format(Locale.US, "https://opendata.adsb.fi/api/v2/lat/%.4f/lon/%.4f/dist/%d", lat, lon, nm)
 
-    // ---- OpenSky: sin cuenta da 400 créditos por día, así que se consulta cada 3 minutos
+    // ---- OpenSky: sin cuenta da 400 créditos por día (consulta cada 3 min);
+    //      con cuenta gratis da 4.000 (consulta cada 45 s).
     private const val OPENSKY_CADA_MS = 180_000L
+    private const val OPENSKY_CON_CUENTA_MS = 45_000L
+    private const val URL_TOKEN = "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token"
+    @Volatile private var cuenta: Pair<String, String>? = null
+    @Volatile private var token: String? = null
+    @Volatile private var tokenVence = 0L
+    /** Texto para mostrar en la pantalla de la cuenta. */
+    @Volatile var estadoOpenSky: String? = null
+        private set
+
+    /** Dirección del Worker de Cloudflare (ej. https://miradar.tuusuario.workers.dev). */
+    @Volatile var urlWorker: String? = null
+        private set
+
+    fun usarWorker(url: String?) {
+        urlWorker = url?.trim()?.trimEnd('/')?.takeIf { it.startsWith("https://") }
+        proximoOpenSky = 0L
+    }
+
+    fun usarCuentaOpenSky(id: String?, secreto: String?) {
+        cuenta = if (!id.isNullOrBlank() && !secreto.isNullOrBlank()) id to secreto else null
+        token = null; tokenVence = 0L; proximoOpenSky = 0L
+        estadoOpenSky = if (cuenta != null) "Cuenta guardada. Se prueba en la próxima actualización." else null
+    }
+
+    /** Pide (o reutiliza) el permiso de OpenSky, que dura 30 minutos. */
+    private suspend fun tokenOpenSky(): String? {
+        val (id, secreto) = cuenta ?: return null
+        if (token != null && System.currentTimeMillis() < tokenVence) return token
+        return withContext(Dispatchers.IO) {
+            val con = URL(URL_TOKEN).openConnection() as HttpURLConnection
+            try {
+                con.requestMethod = "POST"; con.doOutput = true
+                con.connectTimeout = 15_000; con.readTimeout = 20_000
+                con.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                val cuerpo = "grant_type=client_credentials&client_id=" + java.net.URLEncoder.encode(id, "UTF-8") +
+                    "&client_secret=" + java.net.URLEncoder.encode(secreto, "UTF-8")
+                con.outputStream.use { it.write(cuerpo.toByteArray()) }
+                if (con.responseCode !in 200..299) {
+                    estadoOpenSky = "OpenSky rechazó la cuenta (error ${con.responseCode}). Revisá el client_id y el client_secret."
+                    return@withContext null
+                }
+                val j = org.json.JSONObject(con.inputStream.bufferedReader().use { it.readText() })
+                token = j.optString("access_token").ifEmpty { null }
+                tokenVence = System.currentTimeMillis() + (j.optLong("expires_in", 1800) - 60) * 1000
+                token
+            } finally { con.disconnect() }
+        }
+    }
     @Volatile private var proximoOpenSky = 0L
     @Volatile private var ultimoOpenSky: List<Avion> = emptyList()
     @Volatile private var horaOpenSky = 0L
@@ -37,20 +86,32 @@ object Fuentes {
         val ahora = System.currentTimeMillis()
         if (ahora >= proximoOpenSky) {
             val c = cajaOpenSky(lat, lon, nm)
-            val url = String.format(
-                Locale.US, "https://opensky-network.org/api/states/all?lamin=%.3f&lomin=%.3f&lamax=%.3f&lomax=%.3f",
-                c[0], c[1], c[2], c[3]
-            )
-            runCatching { pedir(url) }
-                .onSuccess {
-                    ultimoOpenSky = ParserOpenSky.parsear(it.cuerpo)
-                    horaOpenSky = ahora
-                    proximoOpenSky = ahora + OPENSKY_CADA_MS
-                }
-                .onFailure { e ->
-                    // si se terminaron los créditos, espera lo que pide OpenSky (o 1 hora)
-                    proximoOpenSky = ahora + if (e is ErrorRadar && e.message?.contains("consultas") == true) 3_600_000L else OPENSKY_CADA_MS
-                }
+            val consulta = String.format(Locale.US, "lamin=%.3f&lomin=%.3f&lamax=%.3f&lomax=%.3f", c[0], c[1], c[2], c[3])
+            // 1) por el Worker (usa la cuenta guardada en Cloudflare)
+            val w = urlWorker
+            val porWorker = if (w != null) runCatching { pedir("$w/opensky?$consulta") }.getOrNull() else null
+            if (porWorker != null) {
+                ultimoOpenSky = ParserOpenSky.parsear(porWorker.cuerpo)
+                horaOpenSky = ahora
+                proximoOpenSky = ahora + OPENSKY_CON_CUENTA_MS
+                estadoOpenSky = "Por el Worker ✓ " + (porWorker.restantes?.let { r -> "· quedan $r créditos hoy" } ?: "")
+            } else {
+                // 2) directo (con la cuenta de este celu, si tiene)
+                val url = "https://opensky-network.org/api/states/all?$consulta"
+                val tk = runCatching { tokenOpenSky() }.getOrNull()
+                runCatching { pedir(url, tk?.let { "Bearer $it" }) }
+                    .onSuccess {
+                        ultimoOpenSky = ParserOpenSky.parsear(it.cuerpo)
+                        horaOpenSky = ahora
+                        proximoOpenSky = ahora + if (tk != null) OPENSKY_CON_CUENTA_MS else OPENSKY_CADA_MS
+                        if (tk != null) estadoOpenSky = "Cuenta OK ✓ " + (it.restantes?.let { r -> "· quedan $r créditos hoy" } ?: "")
+                    }
+                    .onFailure { e ->
+                        if (tk != null && e.message?.contains("401") == true) { token = null; tokenVence = 0L }
+                        // si se terminaron los créditos, espera 1 hora
+                        proximoOpenSky = ahora + if (e is ErrorRadar && e.message?.contains("consultas") == true) 3_600_000L else OPENSKY_CADA_MS
+                    }
+            }
         }
         val edad = (System.currentTimeMillis() - horaOpenSky) / 1000.0
         if (edad > 240) return emptyList()
@@ -88,14 +149,15 @@ object Fuentes {
 
     private class Respuesta(val cuerpo: String, val restantes: Int?)
 
-    private suspend fun pedir(direccion: String): Respuesta = withContext(Dispatchers.IO) {
+    private suspend fun pedir(direccion: String, autorizacion: String? = null): Respuesta = withContext(Dispatchers.IO) {
         val con = URL(direccion).openConnection() as HttpURLConnection
         try {
             con.connectTimeout = 15_000
             con.readTimeout = 20_000
-            con.setRequestProperty("User-Agent", "MiRadar/1.1 (app personal, Mendoza)")
+            con.setRequestProperty("User-Agent", "MiRadar/1.5 (app personal, Mendoza)")
+            autorizacion?.let { con.setRequestProperty("Authorization", it) }
             val codigo = con.responseCode
-            val restantes = con.getHeaderField("x-ratelimit-remaining")
+            val restantes = (con.getHeaderField("x-ratelimit-remaining") ?: con.getHeaderField("X-Rate-Limit-Remaining"))
                 ?.split(",")?.firstOrNull()?.trim()?.toIntOrNull()
             if (codigo == 429) throw ErrorRadar("Se terminaron las consultas por ahora. Probá más tarde.")
             if (codigo !in 200..299) throw ErrorRadar("El servidor respondió con error $codigo")

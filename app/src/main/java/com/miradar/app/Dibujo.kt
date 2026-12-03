@@ -113,3 +113,27 @@ fun puntoAzul(c: Context): Bitmap {
     l.drawCircle(m, m, 5.5f * dens, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E88E5.toInt() })
     return bmp
 }
+
+/** Marcador de aeropuerto: circulito blanco con borde azul y, si hay lugar, el código. */
+fun iconoAeropuerto(c: Context, codigo: String?): BitmapDrawable {
+    val dens = c.resources.displayMetrics.density
+    val r = 6f * dens
+    val texto = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 11f * dens
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        color = 0xFFFFFFFF.toInt()
+        setShadowLayer(3f * dens, 0f, 0f, 0xFF000000.toInt())
+    }
+    val anchoTexto = codigo?.let { texto.measureText(it) + 6 * dens } ?: 0f
+    val ancho = (2 * r + 2 * dens + anchoTexto).toInt() + 1
+    val alto = (2 * r + 2 * dens).toInt() + 1
+    val bmp = Bitmap.createBitmap(ancho, alto, Bitmap.Config.ARGB_8888)
+    val l = Canvas(bmp)
+    val cx = r + dens
+    val cy = alto / 2f
+    l.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0D47A1.toInt() })
+    l.drawCircle(cx, cy, r - 2f * dens, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() })
+    l.drawCircle(cx, cy, 1.8f * dens, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0D47A1.toInt() })
+    codigo?.let { l.drawText(it, cx + r + 4 * dens, cy + 4f * dens, texto) }
+    return BitmapDrawable(c.resources, bmp)
+}

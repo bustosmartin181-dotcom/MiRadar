@@ -134,14 +134,14 @@ private fun Avion.completarCon(o: Avion) = copy(
 )
 
 /** Mueve el avión según su rumbo y velocidad (posición estimada), como hacen los radares. */
-fun Avion.estimarDespuesDe(segundos: Double): Avion {
+fun Avion.estimarDespuesDe(segundos: Double, marcar: Boolean = true): Avion {
     val v = velocidadNudos ?: return this
     val r = rumbo ?: return this
     if (enTierra || segundos <= 0) return this
     val km = v * 1.852 * segundos / 3600.0
     val dLat = km * cos(Math.toRadians(r)) / 111.32
     val dLon = km * sin(Math.toRadians(r)) / (111.32 * cos(Math.toRadians(lat)))
-    return copy(lat = lat + dLat, lon = lon + dLon, segundosDesdePos = (segundosDesdePos ?: 0.0) + segundos, estimado = true)
+    return copy(lat = lat + dLat, lon = lon + dLon, segundosDesdePos = (segundosDesdePos ?: 0.0) + segundos, estimado = estimado || marcar)
 }
 
 /** Lee la respuesta de OpenSky (/states/all), que viene en listas en vez de objetos. */
