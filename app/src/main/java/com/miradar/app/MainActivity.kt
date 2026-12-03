@@ -184,8 +184,14 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
                 override fun onZoom(event: ZoomEvent?): Boolean { pedir(); return true }
             }, 1200))
             // Si arrastrás el mapa, deja de seguir al avión
+            val umbral = android.view.ViewConfiguration.get(contexto).scaledTouchSlop * 3f
+            var inicioX = 0f; var inicioY = 0f
             setOnTouchListener { _, ev ->
-                if (ev.action == android.view.MotionEvent.ACTION_MOVE && ev.pointerCount == 1) siguiendo = null
+                when (ev.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> { inicioX = ev.x; inicioY = ev.y }
+                    android.view.MotionEvent.ACTION_MOVE -> if (ev.pointerCount == 1 &&
+                        kotlin.math.hypot(ev.x - inicioX, ev.y - inicioY) > umbral) siguiendo = null
+                }
                 false
             }
         }
@@ -276,12 +282,19 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
                 c.latitude, c.longitude,
                 radioVisibleNm(bb.latNorth, bb.latSouth, bb.lonEast, bb.lonWest)
             )
-            aviones = r.aviones
-            guardarEstelas(r.aviones)
+            // El avión que seguís (o el que tocaste) no se pierde aunque salga de la zona o de las antenas
+            val seguidos = setOfNotNull(siguiendo, elegido)
+            val faltan = seguidos.filter { h -> r.aviones.none { it.hex == h } }
+            val encontrados = faltan.mapNotNull { runCatching { Fuentes.buscarPorHex(it) }.getOrNull() }
+            val antes = ultima
+            val lista = conservarSeguidos(r.aviones, aviones, seguidos, encontrados,
+                ((System.currentTimeMillis() - (antes ?: System.currentTimeMillis())) / 1000.0))
+            aviones = lista
+            guardarEstelas(lista)
             restantes = r.consultasRestantes ?: restantes
             ultima = System.currentTimeMillis()
             error = null
-            if (Rutas.completar(r.aviones)) rutasVersion++
+            if (Rutas.completar(lista)) rutasVersion++
             // Si se abrió desde un aviso, muestra ese avión
             hexPedido.value?.let { hex ->
                 aviones.firstOrNull { it.hex == hex }?.let {
@@ -513,10 +526,17 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
                     val a = aviones.firstOrNull { it.hex == hex }
                     Row(
                         Modifier.padding(top = 6.dp).background(Color(0xFFFF3D00), RoundedCornerShape(8.dp))
+                            .clickable {
+                                elegido = hex
+                                mostrados.firstOrNull { it.hex == hex }?.let { moverMapa(GeoPoint(it.lat, it.lon)) }
+                            }
                             .padding(start = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Siguiendo a ${a?.titulo ?: "…"}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(
+                            "Siguiendo a ${a?.titulo ?: "…"}" + (if (a?.estimado == true) " (estimado)" else "") + " · tocá para verlo",
+                            color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp
+                        )
                         IconButton(onClick = { siguiendo = null }, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Filled.Close, "Dejar de seguir", tint = Color.White, modifier = Modifier.size(18.dp))
                         }

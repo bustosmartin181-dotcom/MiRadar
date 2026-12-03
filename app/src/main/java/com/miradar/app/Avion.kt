@@ -264,3 +264,27 @@ fun paisPorHex(hex: String?): String? {
     val n = hex?.trim()?.removePrefix("~")?.toIntOrNull(16) ?: return null
     return RANGOS_OACI.firstOrNull { (rango, _) -> n in rango.first..rango.second }?.second
 }
+
+/**
+ * Que no se pierda el avión que seguís: si no vino en la consulta, se usa lo que se encontró
+ * buscándolo por código; y si ninguna antena lo ve, se lo sigue moviendo estimado hasta 10 minutos.
+ */
+fun conservarSeguidos(
+    nuevos: List<Avion>,
+    anteriores: List<Avion>,
+    seguidos: Set<String>,
+    encontrados: List<Avion>,
+    segundosDesdeAnterior: Double,
+): List<Avion> {
+    val hay = nuevos.mapTo(HashSet()) { it.hex }
+    val extra = ArrayList<Avion>()
+    for (hex in seguidos) {
+        if (hex in hay) continue
+        val porCodigo = encontrados.firstOrNull { it.hex == hex }
+        if (porCodigo != null) { extra += porCodigo; continue }
+        val viejo = anteriores.firstOrNull { it.hex == hex } ?: continue
+        val edad = (viejo.segundosDesdePos ?: 0.0) + segundosDesdeAnterior
+        if (edad <= 600) extra += viejo.estimarDespuesDe(segundosDesdeAnterior)
+    }
+    return nuevos + extra
+}

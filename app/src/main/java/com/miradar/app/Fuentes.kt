@@ -144,6 +144,14 @@ object Fuentes {
         Consulta(adsb + extra, rLol.getOrNull()?.restantes)
     }
 
+    /** Busca UN avión por su código OACI en todo el mundo (para no perder el que seguís). */
+    suspend fun buscarPorHex(hex: String): Avion? = coroutineScope {
+        val h = hex.trim().lowercase()
+        val lol = async { runCatching { ParserAdsb.parsear(pedir("https://api.adsb.lol/v2/hex/$h").cuerpo) }.getOrNull().orEmpty() }
+        val fi = async { runCatching { ParserAdsb.parsear(pedir("https://opendata.adsb.fi/api/v2/hex/$h").cuerpo) }.getOrNull().orEmpty() }
+        juntarAviones(lol.await(), fi.await()).firstOrNull { it.hex == h }
+    }
+
     /** Para el vigía en segundo plano: primero adsb.fi (no gasta las 500 de adsb.lol). */
     suspend fun consultarAhorrando(lat: Double, lon: Double, radioNm: Int): List<Avion> {
         val nm = radioNm.coerceIn(1, 250)
