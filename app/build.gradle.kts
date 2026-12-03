@@ -29,6 +29,7 @@ android {
         buildConfigField("String", "OPENSKY_ID", "\"" + (System.getenv("OPENSKY_ID") ?: "") + "\"")
         buildConfigField("String", "OPENSKY_SECRETO", "\"" + (System.getenv("OPENSKY_SECRETO") ?: "") + "\"")
         buildConfigField("String", "OPENAIP_KEY", "\"" + (System.getenv("OPENAIP_KEY") ?: "") + "\"")
+        buildConfigField("String", "AERODATABOX_KEY", "\"" + (System.getenv("AERODATABOX_KEY") ?: "") + "\"")
     }
 
     signingConfigs {
