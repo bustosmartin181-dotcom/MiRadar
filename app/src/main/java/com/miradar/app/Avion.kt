@@ -43,7 +43,7 @@ data class Avion(
     val velVerdaderaKmh: Int? get() = velVerdaderaNudos?.let { (it * 1.852).roundToInt() }
     val velIndicadaKmh: Int? get() = velIndicadaNudos?.let { (it * 1.852).roundToInt() }
     val vientoKmh: Int? get() = vientoNudos?.let { (it * 1.852).roundToInt() }
-    val pais: String? get() = paisPorMatricula(matricula)
+    val pais: String? get() = paisPorMatricula(matricula) ?: paisPorHex(hex)
     val altitudMetros: Int? get() = altitudPies?.let { (it * 0.3048).roundToInt() }
     val velocidadKmh: Int? get() = velocidadNudos?.let { (it * 1.852).roundToInt() }
     val ascensoMs: Double? get() = ascensoPiesMin?.let { it * 0.3048 / 60.0 }
@@ -230,4 +230,37 @@ fun paisPorMatricula(mat: String?): String? {
     val pref = m.substringBefore('-', missingDelimiterValue = "")
     if (pref.isEmpty()) return null
     return PREFIJOS[pref]
+}
+
+/**
+ * País según el código OACI de 24 bits (cada país tiene un rango asignado por la OACI).
+ * Sirve cuando el avión no informa matrícula. Ej.: E80608 → Chile.
+ */
+private val RANGOS_OACI = listOf(
+    // Sudamérica y América
+    0xE00000 to 0xE3FFFF to "Argentina", 0xE40000 to 0xE7FFFF to "Brasil", 0xE80000 to 0xE80FFF to "Chile",
+    0xE84000 to 0xE84FFF to "Ecuador", 0xE88000 to 0xE88FFF to "Paraguay", 0xE8C000 to 0xE8CFFF to "Perú",
+    0xE90000 to 0xE90FFF to "Uruguay", 0xE94000 to 0xE94FFF to "Bolivia", 0x0D8000 to 0x0DFFFF to "Venezuela",
+    0x0AC000 to 0x0ACFFF to "Colombia", 0x0D0000 to 0x0D7FFF to "México", 0x0C2000 to 0x0C2FFF to "Panamá",
+    0x0B0000 to 0x0B0FFF to "Cuba", 0xA00000 to 0xAFFFFF to "Estados Unidos", 0xC00000 to 0xC3FFFF to "Canadá",
+    // Europa
+    0x380000 to 0x3BFFFF to "Francia", 0x3C0000 to 0x3FFFFF to "Alemania", 0x400000 to 0x43FFFF to "Reino Unido",
+    0x300000 to 0x33FFFF to "Italia", 0x340000 to 0x37FFFF to "España", 0x480000 to 0x487FFF to "Países Bajos",
+    0x448000 to 0x44FFFF to "Bélgica", 0x4B0000 to 0x4B7FFF to "Suiza", 0x440000 to 0x447FFF to "Austria",
+    0x4A8000 to 0x4AFFFF to "Suecia", 0x478000 to 0x47FFFF to "Noruega", 0x458000 to 0x45FFFF to "Dinamarca",
+    0x460000 to 0x467FFF to "Finlandia", 0x488000 to 0x48FFFF to "Polonia", 0x490000 to 0x497FFF to "Portugal",
+    0x4CA000 to 0x4CAFFF to "Irlanda", 0x4B8000 to 0x4BFFFF to "Turquía", 0x468000 to 0x46FFFF to "Grecia",
+    0x4D0000 to 0x4D03FF to "Luxemburgo", 0x4D2000 to 0x4D23FF to "Malta", 0x100000 to 0x1FFFFF to "Rusia",
+    0x508000 to 0x50FFFF to "Ucrania",
+    // Resto del mundo
+    0x7C0000 to 0x7FFFFF to "Australia", 0xC80000 to 0xC87FFF to "Nueva Zelanda", 0x780000 to 0x7BFFFF to "China",
+    0x840000 to 0x87FFFF to "Japón", 0x718000 to 0x71FFFF to "Corea del Sur", 0x896000 to 0x896FFF to "Emiratos Árabes",
+    0x06A000 to 0x06A3FF to "Qatar", 0x738000 to 0x73FFFF to "Israel", 0x008000 to 0x00FFFF to "Sudáfrica",
+    0x040000 to 0x040FFF to "Etiopía", 0x768000 to 0x76FFFF to "Singapur", 0x800000 to 0x83FFFF to "India",
+    0x710000 to 0x717FFF to "Arabia Saudita",
+)
+
+fun paisPorHex(hex: String?): String? {
+    val n = hex?.trim()?.removePrefix("~")?.toIntOrNull(16) ?: return null
+    return RANGOS_OACI.firstOrNull { (rango, _) -> n in rango.first..rango.second }?.second
 }
