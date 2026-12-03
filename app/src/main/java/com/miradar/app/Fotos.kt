@@ -93,6 +93,11 @@ object Fotos {
         return r
     }
 
+    private val miniaturas = ConcurrentHashMap<String, Bitmap>()
+
+    /** Imagen suelta (por ejemplo, las miniaturas de los tipos de mapa), con memoria. */
+    suspend fun imagen(url: String): Bitmap? = miniaturas[url] ?: bajarImagen(url)?.also { miniaturas[url] = it }
+
     private suspend fun leer(direccion: String): String = withContext(Dispatchers.IO) {
         val con = URL(direccion).openConnection() as HttpURLConnection
         try {

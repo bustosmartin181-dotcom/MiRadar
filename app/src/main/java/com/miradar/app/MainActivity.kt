@@ -69,6 +69,9 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.views.overlay.Polygon
+import org.osmdroid.views.overlay.TilesOverlay
+import org.osmdroid.tileprovider.MapTileProviderBasic
 import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import java.text.SimpleDateFormat
@@ -140,14 +143,32 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
     var cuentaAbierta by remember { mutableStateOf(false) }
     val pedidos = remember { Channel<Unit>(Channel.CONFLATED) }
     val prefs = remember { contexto.getSharedPreferences("miradar", android.content.Context.MODE_PRIVATE) }
-    var satelite by remember { mutableStateOf(prefs.getBoolean("satelite", true)) }
-    val nombres = remember { capaNombres(contexto) }
+    var ajustes by remember { mutableStateOf(Ajustes.cargar(prefs)) }
+    val encima = remember(ajustes.tipo) { capasEncima(contexto, ajustes.tipo) }
+    val claveOpenAip = remember(cuentaAbierta) {
+        (prefs.getString("openaip", null)?.takeIf { it.isNotBlank() } ?: BuildConfig.OPENAIP_KEY).trim()
+    }
+    val capaCartas = remember(claveOpenAip) {
+        claveOpenAip.takeIf { it.isNotBlank() }?.let { k ->
+            TilesOverlay(MapTileProviderBasic(contexto, FuenteOpenAip(k)), contexto).apply {
+                loadingBackgroundColor = android.graphics.Color.TRANSPARENT
+                loadingLineColor = android.graphics.Color.TRANSPARENT
+            }
+        }
+    }
+    val noche = remember { Polygon().apply {
+        fillPaint.color = 0x55000A1A
+        outlinePaint.color = 0x00000000
+        outlinePaint.strokeWidth = 0f
+        setOnClickListener { _, _, _ -> false }
+    } }
+    var horaNoche by remember { mutableStateOf(0L) }
     val movPropio = remember { longArrayOf(0L) } // hora del último movimiento hecho por la app
     val estelas = remember { HashMap<String, ArrayList<GeoPoint>>() }
 
     val mapa = remember {
         MapView(contexto).apply {
-            setTileSource(if (prefs.getBoolean("satelite", true)) MapaSatelite else TileSourceFactory.MAPNIK)
+            setTileSource(Ajustes.cargar(prefs).tipo.base)
             setMultiTouchControls(true)
             zoomController.setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER)
             controller.setZoom(8.0)
@@ -279,6 +300,7 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
         val seg = ((tick - (ultima ?: tick)) / 1000.0).coerceIn(0.0, 60.0)
         aviones.map { it.estimarDespuesDe(seg, marcar = false) }
     }
+    val visibles = remember(mostrados, ajustes) { mostrados.filter { ajustes.muestra(it) || it.hex == elegido || it.hex == siguiendo } }
 
     // Si llega un aviso con la app abierta, centra en Mendoza y busca el avión
     LaunchedEffect(hexPedido.value) {
@@ -289,10 +311,28 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
         }
     }
 
+    // Tipo de mapa y brillo
+    LaunchedEffect(ajustes.tipo, ajustes.brillo) {
+        if (mapa.tileProvider.tileSource != ajustes.tipo.base) mapa.setTileSource(ajustes.tipo.base)
+        val m = Filtros.combinar(ajustes.tipo.tinte, ajustes.brillo)
+        mapa.overlayManager.tilesOverlay.setColorFilter(m?.let { android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix(it)) })
+        mapa.invalidate()
+    }
+    // Ubicación prendida o apagada desde Ajustes
+    LaunchedEffect(ajustes.ubicacion) {
+        if (!ajustes.ubicacion) yo.disableMyLocation() else if (ubicacionOn) yo.enableMyLocation()
+    }
+
     // Reloj de 2 segundos para mover los aviones y seguir al elegido
     LaunchedEffect(Unit) {
         ciclo.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) { delay(2_000); tick = System.currentTimeMillis() }
+        }
+    }
+    LaunchedEffect(tick) {
+        if (ajustes.diaNoche && tick - horaNoche > 60_000) {
+            noche.points = zonaNoche(tick)
+            horaNoche = tick
         }
     }
     LaunchedEffect(tick, siguiendo) {
@@ -351,12 +391,37 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
                     override fun longPressHelper(p: GeoPoint?): Boolean = false
                 }))
                 @Suppress("UNUSED_EXPRESSION") rutasVersion // redibuja cuando llegan rutas nuevas
-                if (satelite) mv.overlays.add(nombres)
+                @Suppress("UNUSED_EXPRESSION") horaNoche
+                if (ajustes.diaNoche && noche.actualPoints.isNotEmpty()) mv.overlays.add(noche)
+                mv.overlays.addAll(encima)
+                if (ajustes.cartas) capaCartas?.let { mv.overlays.add(it) }
 
-                // Aeropuertos
                 val bb = mv.boundingBox
                 val zoom = mv.zoomLevelDouble
-                for (b in Aeropuertos.visibles(contexto, bb.latNorth, bb.latSouth, bb.lonEast, bb.lonWest, zoom)) {
+
+                // Límites FIR (regiones de control)
+                if (ajustes.fir) {
+                    for (r in LimitesFir.visibles(contexto, bb.latNorth, bb.latSouth, bb.lonEast, bb.lonWest)) {
+                        mv.overlays.add(Polyline(mv).apply {
+                            setPoints(r.borde)
+                            outlinePaint.color = 0xCCFF1744.toInt()
+                            outlinePaint.strokeWidth = 1.6f * contexto.resources.displayMetrics.density
+                            setOnClickListener { _, _, _ -> false }
+                        })
+                        if (zoom >= 4.5) r.etiqueta?.let { p ->
+                            mv.overlays.add(Marker(mv).apply {
+                                position = p
+                                icon = iconos.getOrPut("fir-${r.id}") { etiquetaFir(contexto, r.id) }
+                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                                setInfoWindow(null)
+                                setOnMarkerClickListener { _, _ -> true }
+                            })
+                        }
+                    }
+                }
+
+                // Aeropuertos
+                if (ajustes.aeropuertos) for (b in Aeropuertos.visibles(contexto, bb.latNorth, bb.latSouth, bb.lonEast, bb.lonWest, zoom)) {
                     val conCodigo = zoom >= 7 || (b.grande && zoom >= 5)
                     mv.overlays.add(Marker(mv).apply {
                         position = GeoPoint(b.ap.lat, b.ap.lon)
@@ -381,9 +446,9 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
                     }
                 }
 
-                if (ubicacionOn) mv.overlays.add(yo)
-                val conEtiqueta = mostrados.size <= 60 && zoom >= 6.5
-                for (a in mostrados) {
+                if (ubicacionOn && ajustes.ubicacion) mv.overlays.add(yo)
+                val conEtiqueta = ajustes.etiquetas != Etiquetas.NINGUNA && visibles.size <= 80 && zoom >= 6.5
+                for (a in visibles) {
                     val sel = a.hex == elegido || a.hex == siguiendo
                     val color = if (sel) ROJO_ELEGIDO else AMARILLO_RADAR
                     val clave = "$color-$sel-${a.esLiviano}"
@@ -398,7 +463,8 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
                     }
                     mv.overlays.add(m)
                     if (conEtiqueta || sel) {
-                        val texto = Rutas.de(a.vuelo)?.codigos ?: a.vuelo ?: a.matricula ?: continue
+                        val texto = (if (ajustes.etiquetas == Etiquetas.AEROLINEA) Modelos.aerolinea(a.vuelo) else null)
+                            ?: Rutas.de(a.vuelo)?.codigos ?: a.vuelo ?: a.matricula ?: continue
                         mv.overlays.add(Marker(mv).apply {
                             position = GeoPoint(a.lat, a.lon)
                             icon = etiquetaVuelo(contexto, texto, sel)
@@ -477,13 +543,6 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
             SmallFloatingActionButton(onClick = { siguiendo = null; mapa.controller.animateTo(MENDOZA, 8.0, 800L) }) {
                 Icon(Icons.Filled.Home, contentDescription = "Volver a Mendoza")
             }
-            SmallFloatingActionButton(onClick = {
-                satelite = !satelite
-                prefs.edit().putBoolean("satelite", satelite).apply()
-                mapa.setTileSource(if (satelite) MapaSatelite else TileSourceFactory.MAPNIK)
-            }) {
-                Text(if (satelite) "MAPA" else "SAT", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            }
             SmallFloatingActionButton(onClick = { pedidos.trySend(Unit) }) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Actualizar ahora")
             }
@@ -518,14 +577,21 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
 
         if (avionSel == null) {
             Text(
-                if (satelite) "Imágenes © Esri, Maxar · datos adsb.lol / adsb.fi / OpenSky / OurAirports" else "© OpenStreetMap · datos adsb.lol / adsb.fi / OpenSky / OurAirports",
+                buildString {
+                    append(if (ajustes.tipo == TipoMapa.NORMAL || ajustes.tipo == TipoMapa.BLANCO_NEGRO) "© OpenStreetMap" else "Mapa © Esri")
+                    if (ajustes.cartas && capaCartas != null) append(" · © openAIP")
+                    if (ajustes.fir) append(" · FIR: VATSIM CC BY-SA")
+                    append(" · datos adsb.lol / adsb.fi / OpenSky")
+                },
                 color = Color.White, fontSize = 10.sp,
                 modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding()
                     .padding(8.dp).background(Color(0x88000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp)
             )
         }
 
-        if (cuentaAbierta) PanelCuenta(contexto) { cuentaAbierta = false; pedidos.trySend(Unit) }
+        if (cuentaAbierta) PanelAjustes(contexto, ajustes, cambiar = { nuevo -> ajustes = nuevo; nuevo.guardar(prefs) }) {
+            cuentaAbierta = false; pedidos.trySend(Unit)
+        }
 
         // Buscador de aeropuertos
         if (buscando) {

@@ -137,3 +137,18 @@ fun iconoAeropuerto(c: Context, codigo: String?): BitmapDrawable {
     codigo?.let { l.drawText(it, cx + r + 4 * dens, cy + 4f * dens, texto) }
     return BitmapDrawable(c.resources, bmp)
 }
+
+/** Nombre de la región FIR, en rojo y transparente como en los radares. */
+fun etiquetaFir(c: Context, id: String): BitmapDrawable {
+    val dens = c.resources.displayMetrics.density
+    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 11f * dens
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        color = 0xDDFF5252.toInt()
+        setShadowLayer(2f * dens, 0f, 0f, 0xFF000000.toInt())
+    }
+    val ancho = p.measureText(id) + 4 * dens
+    val bmp = Bitmap.createBitmap(ancho.toInt() + 1, (15 * dens).toInt(), Bitmap.Config.ARGB_8888)
+    Canvas(bmp).drawText(id, 2 * dens, 11.5f * dens, p)
+    return BitmapDrawable(c.resources, bmp)
+}

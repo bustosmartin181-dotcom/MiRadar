@@ -30,6 +30,7 @@ jobs:
         env:
           OPENSKY_ID: ${{ secrets.OPENSKY_ID }}
           OPENSKY_SECRETO: ${{ secrets.OPENSKY_SECRETO }}
+          OPENAIP_KEY: ${{ secrets.OPENAIP_KEY }}
         run: gradle assembleRelease --no-daemon
 
       - name: Renombrar el APK

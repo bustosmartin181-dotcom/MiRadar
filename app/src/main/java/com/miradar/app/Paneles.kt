@@ -2,6 +2,10 @@ package com.miradar.app
 
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -146,7 +150,7 @@ private fun FilaTablero(f: Fila, llegada: Boolean, hora: SimpleDateFormat, tocar
 }
 
 @Composable
-fun PanelCuenta(c: Context, cerrar: () -> Unit) {
+private fun ContenidoOpciones(c: Context, cerrar: () -> Unit) {
     val prefs = remember { c.getSharedPreferences("miradar", Context.MODE_PRIVATE) }
     var id by remember { mutableStateOf(prefs.getString("os_id", "") ?: "") }
     var secreto by remember { mutableStateOf(prefs.getString("os_secreto", "") ?: "") }
@@ -154,13 +158,27 @@ fun PanelCuenta(c: Context, cerrar: () -> Unit) {
     // el renglón de estado se actualiza solo cada 2 segundos
     var estado by remember { mutableStateOf(Fuentes.estadoOpenSky) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(2_000); estado = Fuentes.estadoOpenSky } }
-    Surface(color = FONDO, modifier = Modifier.fillMaxSize()) {
-        Column(Modifier.statusBarsPadding().navigationBarsPadding().padding(bottom = 16.dp)) {
-            Encabezado("Ajustes", "Servidor propio (Worker) y cuenta OpenSky", cerrar)
+    var openAip by remember { mutableStateOf(prefs.getString("openaip", "") ?: "") }
+    run {
+        run {
             Column(
                 Modifier.padding(horizontal = 16.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Text("Cartas aeronáuticas (OpenAIP)", color = AMARILLO, fontWeight = FontWeight.Bold)
+                Text(
+                    if (BuildConfig.OPENAIP_KEY.isNotBlank()) "La app ya trae una clave incluida. Podés poner otra si querés."
+                    else "Pegá tu clave de openaip.net para ver radiofaros y espacios aéreos.",
+                    color = Color.White, fontSize = 13.sp
+                )
+                OutlinedTextField(openAip, { openAip = it.trim() }, label = { Text("Clave OpenAIP") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Button(onClick = {
+                    prefs.edit().putString("openaip", openAip).apply()
+                    cerrar()
+                }, colors = ButtonDefaults.buttonColors(containerColor = AMARILLO, contentColor = Color(0xFF111111))) {
+                    Text("Guardar clave", fontWeight = FontWeight.Bold)
+                }
+                HorizontalDivider(color = Color(0x22FFFFFF))
                 Text("Servidor de Mi Radar (Worker de Cloudflare)", color = AMARILLO, fontWeight = FontWeight.Bold)
                 Text("Se usa para buscar el origen y destino de los vuelos (rutas) con memoria compartida. Si falla, la app sigue andando directo.", color = Color.White, fontSize = 13.sp)
                 OutlinedTextField(worker, { worker = it.trim() }, label = { Text("https://….workers.dev") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -204,5 +222,139 @@ fun PanelCuenta(c: Context, cerrar: () -> Unit) {
                 )
             }
         }
+    }
+}
+
+@Composable
+fun PanelAjustes(c: Context, aj: Ajustes, cambiar: (Ajustes) -> Unit, cerrar: () -> Unit) {
+    var pestaña by remember { mutableStateOf(0) }
+    Surface(color = FONDO, modifier = Modifier.fillMaxSize()) {
+        Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
+            Encabezado("Ajustes", null, cerrar)
+            TabRow(selectedTabIndex = pestaña, containerColor = Color.Transparent, contentColor = AMARILLO) {
+                Tab(pestaña == 0, { pestaña = 0 }, text = { Text("Mapa") })
+                Tab(pestaña == 1, { pestaña = 1 }, text = { Text("Visibilidad") })
+                Tab(pestaña == 2, { pestaña = 2 }, text = { Text("Opciones") })
+            }
+            Box(Modifier.weight(1f)) {
+                when (pestaña) {
+                    0 -> PestañaMapa(aj, cambiar)
+                    1 -> PestañaVisibilidad(aj, cambiar)
+                    else -> Column(Modifier.padding(top = 12.dp)) { ContenidoOpciones(c, cerrar) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Titulo(t: String, sub: String? = null) {
+    Text(t.uppercase(), color = GRIS, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp))
+    sub?.let { Text(it, color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp)) }
+}
+
+@Composable
+private fun Interruptor(texto: String, sub: String?, valor: Boolean, cambiar: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { cambiar(!valor) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(texto, color = Color.White, fontSize = 16.sp)
+            sub?.let { Text(it, color = GRIS, fontSize = 12.sp) }
+        }
+        Switch(valor, cambiar, colors = SwitchDefaults.colors(checkedTrackColor = AMARILLO, checkedThumbColor = Color(0xFF111111)))
+    }
+}
+
+@Composable
+private fun PestañaMapa(aj: Ajustes, cambiar: (Ajustes) -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Titulo("Tipo de mapa")
+        TipoMapa.entries.chunked(3).forEach { fila ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                fila.forEach { t -> Miniatura(t, t == aj.tipo, Modifier.weight(1f)) { cambiar(aj.copy(tipo = t)) } }
+            }
+        }
+
+        Titulo("Etiquetas de avión", "Se muestran cuando hay menos de 80 aviones en pantalla.")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Etiquetas.entries.forEach { e ->
+                val sel = e == aj.etiquetas
+                Box(
+                    Modifier.weight(1f).height(64.dp)
+                        .background(if (sel) AMARILLO else Color(0x22FFFFFF), RoundedCornerShape(10.dp))
+                        .clickable { cambiar(aj.copy(etiquetas = e)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(when (e) { Etiquetas.NINGUNA -> "✈"; Etiquetas.AEROLINEA -> "✈ LATAM"; Etiquetas.TEXTO -> "✈ MDZ-AEP" },
+                            color = if (sel) Color(0xFF111111) else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(e.nombre, color = if (sel) Color(0xFF111111) else GRIS, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+
+        Titulo("Brillo del mapa")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("🌑", fontSize = 18.sp)
+            Slider(
+                value = aj.brillo, onValueChange = { cambiar(aj.copy(brillo = it)) }, valueRange = 0.3f..1f,
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = AMARILLO)
+            )
+            Text("☀", fontSize = 20.sp, color = Color.White)
+        }
+
+        Titulo("Capas")
+        Interruptor("Línea de día y noche", "Oscurece donde ya es de noche (calculado con la posición del sol)", aj.diaNoche) { cambiar(aj.copy(diaNoche = it)) }
+        Interruptor("Límites ATC (FIR)", "Regiones de control aéreo, como SAMF Mendoza", aj.fir) { cambiar(aj.copy(fir = it)) }
+        Interruptor("Cartas aeronáuticas (OpenAIP)", "Radiofaros, espacios aéreos y puntos de notificación", aj.cartas) { cambiar(aj.copy(cartas = it)) }
+        Interruptor("Indicadores de aeropuertos", null, aj.aeropuertos) { cambiar(aj.copy(aeropuertos = it)) }
+        Interruptor("Mostrar mi ubicación", "Punto azul donde estás", aj.ubicacion) { cambiar(aj.copy(ubicacion = it)) }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun Miniatura(t: TipoMapa, sel: Boolean, modifier: Modifier, tocar: () -> Unit) {
+    var img by remember(t) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(t) { img = Fotos.imagen(t.urlMiniatura()) }
+    Box(
+        modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp))
+            .background(Color(0x22FFFFFF))
+            .then(if (sel) Modifier.border(3.dp, AMARILLO, RoundedCornerShape(10.dp)) else Modifier)
+            .clickable(onClick = tocar)
+    ) {
+        img?.let {
+            androidx.compose.foundation.Image(
+                bitmap = it.asImageBitmap(), contentDescription = t.nombre,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                colorFilter = t.tinte?.let { m -> ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(m.copyOf().also { a -> for (k in listOf(4, 9, 14, 19)) a[k] = a[k] }) ) }
+            )
+        }
+        Text(
+            t.nombre, color = if (sel) Color(0xFF111111) else Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .background(if (sel) AMARILLO else Color(0x99000000)).padding(vertical = 4.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun PestañaVisibilidad(aj: Ajustes, cambiar: (Ajustes) -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Titulo("Qué aviones mostrar")
+        Interruptor("Aviones en tierra", "Estacionados o carreteando en los aeropuertos", aj.enTierra) { cambiar(aj.copy(enTierra = it)) }
+        Interruptor("Avionetas y livianos", "Cessna, Piper, Pilatus y similares", aj.livianos) { cambiar(aj.copy(livianos = it)) }
+        Interruptor("Militares", null, aj.militares) { cambiar(aj.copy(militares = it)) }
+        Interruptor("Posiciones estimadas (OpenSky)", "Aviones que se mueven por cálculo entre consulta y consulta", aj.estimados) { cambiar(aj.copy(estimados = it)) }
+
+        Titulo("Altura mínima", if (aj.altMinM == 0) "Mostrar todos" else "Solo aviones por encima de ${"%,d".format(aj.altMinM).replace(',', '.')} m")
+        Slider(
+            value = aj.altMinM.toFloat(), onValueChange = { cambiar(aj.copy(altMinM = (it / 500).toInt() * 500)) },
+            valueRange = 0f..10_000f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = AMARILLO)
+        )
+        Text("El avión que estás siguiendo o tocaste se muestra siempre.", color = GRIS, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
+        Spacer(Modifier.height(24.dp))
     }
 }
