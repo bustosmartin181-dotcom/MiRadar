@@ -19,7 +19,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -194,6 +201,17 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
     val permisoUbicacion = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
         if (r.values.any { it }) { ubicacionOn = true; irAMiUbicacion() }
         else Toast.makeText(contexto, "Sin permiso de ubicación no te puedo mostrar en el mapa", Toast.LENGTH_LONG).show()
+    }
+    // Ubicación prendida de entrada: si no hay permiso lo pide al abrir; si hay, te muestra en el mapa
+    LaunchedEffect(Unit) {
+        if (hexPedido.value != null) return@LaunchedEffect // si se abrió desde un aviso, manda el avión
+        if (tengoPermisoUbicacion()) {
+            ubicacionOn = true
+            yo.enableMyLocation()
+            yo.runOnFirstFix { mapa.post { yo.myLocation?.let { moverMapa(it, 9.0) } } }
+        } else {
+            permisoUbicacion.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        }
     }
 
     val permisoNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -552,6 +570,7 @@ fun FichaAvion(
                 .navigationBarsPadding()
                 .padding(18.dp)
         ) {
+            FotoDelAvion(a)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(a.titulo, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
@@ -632,6 +651,7 @@ fun FichaAvion(
                             Dato("Crucero", "${m.cruceroKmh} km/h", Modifier.weight(1f))
                         }
                         m.dato?.let { Text(it, color = Color(0xFFB0BEC5), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+                        ResumenWikipedia(a.tipo)
                     }
                 }
             }
@@ -682,6 +702,69 @@ private fun BloqueRuta(r: Ruta, a: Avion) {
             "${"%,d".format(p.faltaKm).replace(',', '.')} km" + (p.minutosParaLlegar?.let { ", llega en ${horasMin(it)}" } ?: ""),
             color = Color(0xFFB0BEC5), fontSize = 12.sp
         )
+    }
+}
+
+/** Foto real de ese avión (Planespotters), con el crédito del fotógrafo. */
+@Composable
+private fun FotoDelAvion(a: Avion) {
+    var foto by remember(a.hex) { mutableStateOf<FotoAvion?>(null) }
+    var buscando by remember(a.hex) { mutableStateOf(true) }
+    LaunchedEffect(a.hex) {
+        foto = Fotos.deAvion(a.hex, a.matricula)
+        buscando = false
+    }
+    val abrir = LocalUriHandler.current
+    when {
+        foto != null -> Column(Modifier.padding(bottom = 10.dp)) {
+            Image(
+                bitmap = foto!!.imagen.asImageBitmap(),
+                contentDescription = "Foto del avión",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(14.dp))
+                    .clickable { runCatching { abrir.openUri(foto!!.link) } }
+            )
+            Text(
+                "Foto: ${foto!!.fotografo} · planespotters.net",
+                color = Color(0xFF90A4AE), fontSize = 11.sp,
+                modifier = Modifier.padding(top = 3.dp).clickable { runCatching { abrir.openUri(foto!!.link) } }
+            )
+        }
+        buscando -> Box(
+            Modifier.fillMaxWidth().height(60.dp).padding(bottom = 10.dp)
+                .background(Color(0x14FFFFFF), RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center
+        ) { Text("Buscando foto del avión…", color = Color(0xFF90A4AE), fontSize = 12.sp) }
+        else -> {}
+    }
+}
+
+/** Resumen del modelo en Wikipedia en español. */
+@Composable
+private fun ResumenWikipedia(tipo: String?) {
+    var r by remember(tipo) { mutableStateOf<ResumenModelo?>(null) }
+    var abierto by remember(tipo) { mutableStateOf(false) }
+    LaunchedEffect(tipo) { r = Fotos.deModelo(tipo) }
+    val abrir = LocalUriHandler.current
+    val res = r ?: return
+    Spacer(Modifier.height(10.dp))
+    Text("De Wikipedia: ${res.titulo}", color = Color(0xFF81D4FA), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+    res.imagen?.let {
+        Image(
+            bitmap = it.asImageBitmap(), contentDescription = res.titulo, contentScale = ContentScale.Crop,
+            modifier = Modifier.padding(top = 6.dp).fillMaxWidth().height(120.dp).clip(RoundedCornerShape(10.dp))
+        )
+    }
+    Text(
+        res.texto, color = Color(0xFFE0E0E0), fontSize = 13.sp,
+        maxLines = if (abierto) Int.MAX_VALUE else 5, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(top = 6.dp).clickable { abierto = !abierto }
+    )
+    Row(Modifier.padding(top = 4.dp)) {
+        Text(if (abierto) "Ver menos" else "Ver más", color = Color(0xFFFFD21F), fontSize = 13.sp,
+            modifier = Modifier.clickable { abierto = !abierto }.padding(end = 16.dp))
+        Text("Leer en Wikipedia ↗", color = Color(0xFFFFD21F), fontSize = 13.sp,
+            modifier = Modifier.clickable { runCatching { abrir.openUri(res.link) } })
     }
 }
 

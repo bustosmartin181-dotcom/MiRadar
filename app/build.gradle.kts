@@ -23,8 +23,8 @@ android {
         applicationId = "com.miradar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.7"
+        versionCode = 9
+        versionName = "1.8"
         // Cuenta OpenSky de Martín: llega desde los Secrets de GitHub al compilar (nunca está en el código)
         buildConfigField("String", "OPENSKY_ID", "\"" + (System.getenv("OPENSKY_ID") ?: "") + "\"")
         buildConfigField("String", "OPENSKY_SECRETO", "\"" + (System.getenv("OPENSKY_SECRETO") ?: "") + "\"")

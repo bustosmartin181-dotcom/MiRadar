@@ -151,6 +151,9 @@ fun PanelCuenta(c: Context, cerrar: () -> Unit) {
     var id by remember { mutableStateOf(prefs.getString("os_id", "") ?: "") }
     var secreto by remember { mutableStateOf(prefs.getString("os_secreto", "") ?: "") }
     var worker by remember { mutableStateOf(prefs.getString("worker", WORKER_DE_FABRICA) ?: "") }
+    // el renglón de estado se actualiza solo cada 2 segundos
+    var estado by remember { mutableStateOf(Fuentes.estadoOpenSky) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(2_000); estado = Fuentes.estadoOpenSky } }
     Surface(color = FONDO, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.statusBarsPadding().navigationBarsPadding().padding(bottom = 16.dp)) {
             Encabezado("Ajustes", "Servidor propio (Worker) y cuenta OpenSky", cerrar)
@@ -159,7 +162,7 @@ fun PanelCuenta(c: Context, cerrar: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("Servidor de Mi Radar (Worker de Cloudflare)", color = AMARILLO, fontWeight = FontWeight.Bold)
-                Text("Si está cargado, la app usa la cuenta OpenSky guardada en Cloudflare y comparte las rutas. Si falla, sigue andando directo.", color = Color.White, fontSize = 13.sp)
+                Text("Se usa para buscar el origen y destino de los vuelos (rutas) con memoria compartida. Si falla, la app sigue andando directo.", color = Color.White, fontSize = 13.sp)
                 OutlinedTextField(worker, { worker = it.trim() }, label = { Text("https://….workers.dev") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Button(onClick = {
                     prefs.edit().putString("worker", worker).apply()
@@ -196,10 +199,7 @@ fun PanelCuenta(c: Context, cerrar: () -> Unit) {
                     }) { Text("Borrar cuenta") }
                 }
                 Text(
-                    when (Fuentes.estadoOpenSky) {
-                        null -> "Sin cuenta: OpenSky se consulta cada 3 minutos."
-                        else -> Fuentes.estadoOpenSky!!
-                    },
+                    estado ?: "Sin cuenta: OpenSky se consulta cada 3 minutos.",
                     color = GRIS, fontSize = 13.sp
                 )
             }
