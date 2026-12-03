@@ -1,14 +1,21 @@
 package com.miradar.app
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -21,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,13 +40,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.osmdroid.config.Configuration
+import org.osmdroid.events.DelayedMapListener
 import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
@@ -49,30 +63,43 @@ import java.util.Date
 import java.util.Locale
 
 // Centro de Mendoza (Capital)
-private val MENDOZA = GeoPoint(-32.8895, -68.8458)
-private const val RADIO_NM = 120          // ~220 km a la redonda
+private val MENDOZA = GeoPoint(VigiaService.MENDOZA_LAT, VigiaService.MENDOZA_LON)
 private const val CADA_MS = 30_000L        // actualiza cada 30 segundos
+private const val MINIMO_ENTRE_MS = 5_000L // al mover el mapa, no más de una consulta cada 5 s
+
+/** Radio de consulta (millas náuticas) para cubrir lo que se ve en pantalla. */
+fun radioVisibleNm(norte: Double, sur: Double, este: Double, oeste: Double): Int {
+    val km = distanciaKm(norte, oeste, sur, este) / 2
+    return (km / 1.852).toInt().coerceIn(10, 250)
+}
 
 class MainActivity : ComponentActivity() {
+    private val hexPedido = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Configuration.getInstance().apply {
             load(applicationContext, getSharedPreferences("osmdroid", MODE_PRIVATE))
             userAgentValue = packageName
         }
+        hexPedido.value = intent?.getStringExtra(VigiaService.EXTRA_HEX)
         enableEdgeToEdge()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF4FC3F7))) {
-                PantallaRadar()
+                PantallaRadar(hexPedido)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(VigiaService.EXTRA_HEX)?.let { hexPedido.value = it }
     }
 }
 
 @Composable
-fun PantallaRadar() {
+fun PantallaRadar(hexPedido: MutableState<String?>) {
     val contexto = LocalContext.current
-    val alcance = rememberCoroutineScope()
     val ciclo = LocalLifecycleOwner.current.lifecycle
 
     var aviones by remember { mutableStateOf<List<Avion>>(emptyList()) }
@@ -81,6 +108,8 @@ fun PantallaRadar() {
     var restantes by remember { mutableStateOf<Int?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var cargando by remember { mutableStateOf(false) }
+    var vigia by remember { mutableStateOf(VigiaService.activo(contexto)) }
+    val pedidos = remember { Channel<Unit>(Channel.CONFLATED) }
 
     val mapa = remember {
         MapView(contexto).apply {
@@ -91,19 +120,55 @@ fun PantallaRadar() {
             controller.setCenter(MENDOZA)
             minZoomLevel = 4.0
             maxZoomLevel = 16.0
+            // Cuando dejás de mover el mapa, pide los aviones de la zona nueva
+            addMapListener(DelayedMapListener(object : MapListener {
+                override fun onScroll(event: ScrollEvent?): Boolean { pedidos.trySend(Unit); return true }
+                override fun onZoom(event: ZoomEvent?): Boolean { pedidos.trySend(Unit); return true }
+            }, 1200))
         }
     }
     val iconos = remember { HashMap<Int, BitmapDrawable>() }
+
+    val permisoNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) { VigiaService.iniciar(contexto); vigia = true }
+        else Toast.makeText(contexto, "Sin permiso de notificaciones no te puedo avisar", Toast.LENGTH_LONG).show()
+    }
+
+    fun alternarVigia() {
+        if (vigia) {
+            VigiaService.detener(contexto); vigia = false
+            Toast.makeText(contexto, "Vigía apagado", Toast.LENGTH_SHORT).show()
+        } else if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(contexto, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            permisoNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            VigiaService.iniciar(contexto); vigia = true
+            Toast.makeText(contexto, "Te aviso cuando pase un avión por Mendoza", Toast.LENGTH_LONG).show()
+        }
+    }
 
     suspend fun actualizar() {
         cargando = true
         try {
             val c = mapa.mapCenter
-            val r = AdsbApi.consultar(c.latitude, c.longitude, RADIO_NM)
+            val bb = mapa.boundingBox
+            val r = Fuentes.consultar(
+                c.latitude, c.longitude,
+                radioVisibleNm(bb.latNorth, bb.latSouth, bb.lonEast, bb.lonWest)
+            )
             aviones = r.aviones
             restantes = r.consultasRestantes ?: restantes
             ultima = System.currentTimeMillis()
             error = null
+            // Si se abrió desde un aviso, muestra ese avión
+            hexPedido.value?.let { hex ->
+                aviones.firstOrNull { it.hex == hex }?.let {
+                    elegido = hex
+                    mapa.controller.animateTo(GeoPoint(it.lat, it.lon), 10.0, 800L)
+                }
+                hexPedido.value = null
+            }
         } catch (e: Exception) {
             error = e.message ?: "Sin conexión"
         } finally {
@@ -111,14 +176,26 @@ fun PantallaRadar() {
         }
     }
 
-    // Consulta cada 30 s solo mientras la app está a la vista (se pausa minimizada).
+    // Si llega un aviso con la app abierta, centra en Mendoza y busca el avión
+    LaunchedEffect(hexPedido.value) {
+        if (hexPedido.value != null) {
+            mapa.controller.setCenter(MENDOZA)
+            pedidos.trySend(Unit)
+        }
+    }
+
+    // Consulta cada 30 s, o antes si movés el mapa. Solo con la app a la vista.
     LaunchedEffect(Unit) {
         ciclo.repeatOnLifecycle(Lifecycle.State.STARTED) {
             mapa.onResume()
             try {
+                var ultimaConsulta = 0L
                 while (true) {
+                    val espera = MINIMO_ENTRE_MS - (System.currentTimeMillis() - ultimaConsulta)
+                    if (espera > 0) delay(espera)
+                    ultimaConsulta = System.currentTimeMillis()
                     actualizar()
-                    delay(CADA_MS)
+                    withTimeoutOrNull(CADA_MS) { pedidos.receive() }
                 }
             } finally {
                 mapa.onPause()
@@ -167,6 +244,10 @@ fun PantallaRadar() {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Mi Radar", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    if (vigia) {
+                        Spacer(Modifier.width(8.dp))
+                        Etiqueta("VIGÍA ON", Color(0xFF00897B))
+                    }
                     Spacer(Modifier.weight(1f))
                     if (cargando) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
                     else Text("✈ ${aviones.size}", color = Color.White, fontSize = 16.sp)
@@ -174,7 +255,7 @@ fun PantallaRadar() {
                 val hora = ultima?.let { SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(it)) } ?: "--:--"
                 Text(
                     buildString {
-                        append("Actualizado $hora · cada 30 s")
+                        append("Actualizado $hora")
                         restantes?.let { append(" · quedan $it consultas hoy") }
                     },
                     color = Color(0xFFB0BEC5), fontSize = 12.sp
@@ -191,8 +272,14 @@ fun PantallaRadar() {
             SmallFloatingActionButton(onClick = { mapa.controller.animateTo(MENDOZA, 8.0, 800L) }) {
                 Icon(Icons.Filled.Home, contentDescription = "Volver a Mendoza")
             }
-            SmallFloatingActionButton(onClick = { if (!cargando) alcance.launch { actualizar() } }) {
+            SmallFloatingActionButton(onClick = { pedidos.trySend(Unit) }) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Actualizar ahora")
+            }
+            SmallFloatingActionButton(
+                onClick = { alternarVigia() },
+                containerColor = if (vigia) Color(0xFF00897B) else MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Icon(Icons.Filled.Notifications, contentDescription = "Avisarme cuando pase un avión por Mendoza")
             }
         }
 
@@ -230,7 +317,7 @@ fun FichaAvion(a: Avion, cerrar: () -> Unit) {
                     Text(a.titulo, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                     val modelo = listOfNotNull(a.descripcion ?: a.tipo, a.matricula).joinToString(" · ")
                     if (modelo.isNotEmpty()) Text(modelo, color = Color(0xFFB0BEC5), fontSize = 14.sp)
-                    a.operador?.let { Text(it, color = Color(0xFFB0BEC5), fontSize = 13.sp) }
+                    (Modelos.aerolinea(a.vuelo) ?: a.operador)?.let { Text(it, color = Color(0xFFB0BEC5), fontSize = 13.sp) }
                 }
                 if (a.militar) Etiqueta("MILITAR", Color(0xFF2E7D32))
                 IconButton(onClick = cerrar) { Icon(Icons.Filled.Close, "Cerrar", tint = Color.White) }
@@ -274,6 +361,25 @@ fun FichaAvion(a: Avion, cerrar: () -> Unit) {
             Row(Modifier.fillMaxWidth()) {
                 Dato("País", a.pais ?: "—", Modifier.weight(1f))
                 Dato("Código OACI", a.hex.uppercase(), Modifier.weight(2f))
+            }
+            Modelos.buscar(a.tipo)?.let { m ->
+                Spacer(Modifier.height(12.dp))
+                Surface(color = Color(0x2233B5E5), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("Para el fanático: ${m.nombre}", color = Color(0xFF81D4FA), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Row(Modifier.fillMaxWidth()) {
+                            Dato("Capacidad", m.pasajeros, Modifier.weight(1f))
+                            Dato("Motores", m.motores, Modifier.weight(1f))
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(Modifier.fillMaxWidth()) {
+                            Dato("Alcance", "${"%,d".format(m.alcanceKm).replace(',', '.')} km", Modifier.weight(1f))
+                            Dato("Crucero", "${m.cruceroKmh} km/h", Modifier.weight(1f))
+                        }
+                        m.dato?.let { Text(it, color = Color(0xFFB0BEC5), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+                    }
+                }
             }
             Spacer(Modifier.height(12.dp))
             // Lugar reservado para horarios y demoras (próxima versión, vía Cloudflare)

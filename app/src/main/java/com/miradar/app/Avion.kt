@@ -31,6 +31,7 @@ data class Avion(
     val vientoDesde: Int? = null,          // grados de donde viene el viento
     val vientoNudos: Double? = null,
     val temperaturaC: Int? = null,         // temperatura exterior (OAT)
+    val segundosDesdePos: Double? = null,  // qué tan fresca es la posición
 ) {
     val altitudGpsMetros: Int? get() = altitudGpsPies?.let { (it * 0.3048).roundToInt() }
     val velVerdaderaKmh: Int? get() = velVerdaderaNudos?.let { (it * 1.852).roundToInt() }
@@ -48,7 +49,8 @@ data class Consulta(val aviones: List<Avion>, val consultasRestantes: Int?)
 object ParserAdsb {
     fun parsear(json: String): List<Avion> {
         val raiz = JSONObject(json)
-        val lista = raiz.optJSONArray("ac") ?: return emptyList()
+        // adsb.lol usa "ac" y adsb.fi usa "aircraft"
+        val lista = raiz.optJSONArray("ac") ?: raiz.optJSONArray("aircraft") ?: return emptyList()
         val salida = ArrayList<Avion>(lista.length())
         for (i in 0 until lista.length()) {
             val a = lista.optJSONObject(i) ?: continue
@@ -84,6 +86,7 @@ object ParserAdsb {
                 vientoDesde = a.numero("wd")?.roundToInt(),
                 vientoNudos = a.numero("ws"),
                 temperaturaC = a.numero("oat")?.roundToInt(),
+                segundosDesdePos = a.numero("seen_pos"),
             )
         }
         return salida
@@ -94,6 +97,16 @@ object ParserAdsb {
 
     private fun JSONObject.numero(k: String): Double? =
         (opt(k) as? Number)?.toDouble()
+}
+
+/** Junta dos listas sin repetir aviones: si está en las dos, se queda con la posición más nueva. */
+fun juntarAviones(a: List<Avion>, b: List<Avion>): List<Avion> {
+    val porHex = LinkedHashMap<String, Avion>()
+    for (av in a + b) {
+        val previo = porHex[av.hex]
+        if (previo == null || (av.segundosDesdePos ?: 99.0) < (previo.segundosDesdePos ?: 99.0)) porHex[av.hex] = av
+    }
+    return porHex.values.toList()
 }
 
 /** Distancia en km entre dos puntos (fórmula de haversine). */
