@@ -618,7 +618,15 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
         // Buscador de aeropuertos
         if (buscando) {
             val c = mapa.mapCenter
-            PanelBuscador(contexto, c.latitude, c.longitude, cerrar = { buscando = false }) { ap ->
+            PanelBuscador(contexto, c.latitude, c.longitude, aviones, cerrar = { buscando = false },
+                elegirAvion = { a ->
+                    buscando = false
+                    aviones = juntarAviones(aviones, listOf(a))
+                    elegido = a.hex
+                    siguiendo = null
+                    moverMapa(GeoPoint(a.lat, a.lon), maxOf(mapa.zoomLevelDouble, 8.0))
+                    pedidos.trySend(Unit)
+                }) { ap ->
                 buscando = false
                 siguiendo = null
                 mapa.controller.animateTo(GeoPoint(ap.lat, ap.lon), 9.0, 800L)

@@ -152,6 +152,17 @@ object Fuentes {
         juntarAviones(lol.await(), fi.await()).firstOrNull { it.hex == h }
     }
 
+    /** Busca vuelos por código de radio (ej. ARG1405) en todo el mundo. */
+    suspend fun buscarPorVuelo(codigos: List<String>): List<Avion> = coroutineScope {
+        val listas = codigos.flatMap { cs ->
+            listOf(
+                async { runCatching { ParserAdsb.parsear(pedir("https://api.adsb.lol/v2/callsign/$cs").cuerpo) }.getOrNull().orEmpty() },
+                async { runCatching { ParserAdsb.parsear(pedir("https://opendata.adsb.fi/api/v2/callsign/$cs").cuerpo) }.getOrNull().orEmpty() },
+            )
+        }.map { it.await() }
+        juntarAviones(*listas.toTypedArray())
+    }
+
     /** Para el vigía en segundo plano: primero adsb.fi (no gasta las 500 de adsb.lol). */
     suspend fun consultarAhorrando(lat: Double, lon: Double, radioNm: Int): List<Avion> {
         val nm = radioNm.coerceIn(1, 250)

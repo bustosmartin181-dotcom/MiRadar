@@ -43,21 +43,58 @@ private fun Encabezado(titulo: String, sub: String?, cerrar: () -> Unit) {
 }
 
 @Composable
-fun PanelBuscador(c: Context, lat: Double, lon: Double, cerrar: () -> Unit, elegir: (Aeropuerto) -> Unit) {
+fun PanelBuscador(
+    c: Context, lat: Double, lon: Double, aviones: List<Avion>,
+    cerrar: () -> Unit, elegirAvion: (Avion) -> Unit, elegir: (Aeropuerto) -> Unit,
+) {
     var texto by remember { mutableStateOf("") }
-    val lista = remember(texto) { Aeropuertos.buscar(c, texto, lat, lon) }
+    val busqueda = remember(texto) { interpretarBusqueda(texto) }
+    val enMapa = remember(busqueda, aviones) { if (texto.isBlank()) emptyList() else buscarEnMapa(busqueda, aviones) { Rutas.de(it) } }
+    var enMundo by remember { mutableStateOf<List<Avion>>(emptyList()) }
+    var buscandoMundo by remember { mutableStateOf(false) }
+    // Si es un código de vuelo y no está en el mapa, lo busca en todo el mundo
+    LaunchedEffect(busqueda) {
+        enMundo = emptyList()
+        val b = busqueda as? Busqueda.Vuelo ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(600) // espera a que termines de escribir
+        buscandoMundo = true
+        enMundo = runCatching { Fuentes.buscarPorVuelo(b.codigos) }.getOrDefault(emptyList()).filter { m -> enMapa.none { it.hex == m.hex } }
+        buscandoMundo = false
+    }
+    val aeropuertos = remember(texto, busqueda) {
+        when (val b = busqueda) {
+            is Busqueda.Vuelo -> emptyList()
+            is Busqueda.RutaAB -> listOf(b.desde, b.hasta).flatMap { Aeropuertos.buscar(c, it, lat, lon).take(1) }
+            is Busqueda.Texto -> Aeropuertos.buscar(c, texto, lat, lon)
+        }
+    }
     Surface(color = FONDO, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
-            Encabezado("Aeropuertos", "Tocá uno para ver sus llegadas y salidas", cerrar)
+            Encabezado("Buscar", "Vuelo (AR1405), ruta (MDZ-AEP) o aeropuerto (MDZ, Mendoza)", cerrar)
             OutlinedTextField(
                 value = texto, onValueChange = { texto = it },
-                placeholder = { Text("Código (MDZ, SCL) o ciudad") },
+                placeholder = { Text("AR1405 · MDZ-AEP · Mendoza") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
-            if (texto.isBlank()) Text("Los más cercanos al mapa", color = GRIS, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp))
             LazyColumn(Modifier.fillMaxSize()) {
-                items(lista, key = { it.ap.icao ?: it.ap.codigo }) { b ->
+                val vuelos = enMapa + enMundo
+                if (vuelos.isNotEmpty() || buscandoMundo) {
+                    item { Text("VUELOS", color = GRIS, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 8.dp)) }
+                }
+                items(vuelos, key = { "v-" + it.hex }) { a -> FilaVuelo(a, enMapa.any { it.hex == a.hex }) { elegirAvion(a) } }
+                if (buscandoMundo) item { Text("Buscando en todo el mundo…", color = GRIS, fontSize = 13.sp, modifier = Modifier.padding(18.dp)) }
+                if (busqueda is Busqueda.Vuelo && !buscandoMundo && vuelos.isEmpty() && texto.length >= 4) item {
+                    Text("Ese vuelo no está en el aire ahora (o ninguna antena lo ve).", color = GRIS, fontSize = 13.sp, modifier = Modifier.padding(18.dp))
+                }
+                if (busqueda is Busqueda.RutaAB && enMapa.isEmpty()) item {
+                    Text("No hay aviones de esa ruta en la zona del mapa. Abrí el tablero de un aeropuerto para ver llegadas y salidas:", color = GRIS, fontSize = 13.sp, modifier = Modifier.padding(18.dp))
+                }
+                if (aeropuertos.isNotEmpty()) item {
+                    Text(if (texto.isBlank()) "AEROPUERTOS MÁS CERCANOS AL MAPA" else "AEROPUERTOS", color = GRIS, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 18.dp, top = 12.dp))
+                }
+                items(aeropuertos, key = { "a-" + (it.ap.icao ?: it.ap.codigo) }) { b ->
                     Row(
                         Modifier.fillMaxWidth().clickable { elegir(b.ap) }.padding(horizontal = 18.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -74,6 +111,23 @@ fun PanelBuscador(c: Context, lat: Double, lon: Double, cerrar: () -> Unit, eleg
             }
         }
     }
+}
+
+@Composable
+private fun FilaVuelo(a: Avion, enMapa: Boolean, tocar: () -> Unit) {
+    val r = Rutas.de(a.vuelo)
+    Row(Modifier.fillMaxWidth().clickable(onClick = tocar).padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("✈", color = AMARILLO, fontSize = 22.sp, modifier = Modifier.width(40.dp))
+        Column(Modifier.weight(1f)) {
+            Text(listOfNotNull(a.vuelo, Modelos.aerolinea(a.vuelo)).joinToString(" · "), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(
+                listOfNotNull(r?.texto, Modelos.buscar(a.tipo)?.nombre ?: a.tipo, a.matricula).joinToString(" · ").ifEmpty { "En vuelo" },
+                color = GRIS, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
+        }
+        Text(if (enMapa) "en el mapa" else "lejos", color = if (enMapa) Color(0xFF81C784) else Color(0xFF4FC3F7), fontSize = 12.sp)
+    }
+    HorizontalDivider(color = Color(0x22FFFFFF))
 }
 
 @Composable
