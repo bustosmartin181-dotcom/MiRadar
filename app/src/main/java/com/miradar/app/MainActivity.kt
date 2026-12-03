@@ -110,10 +110,13 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
     var cargando by remember { mutableStateOf(false) }
     var vigia by remember { mutableStateOf(VigiaService.activo(contexto)) }
     val pedidos = remember { Channel<Unit>(Channel.CONFLATED) }
+    val prefs = remember { contexto.getSharedPreferences("miradar", android.content.Context.MODE_PRIVATE) }
+    var satelite by remember { mutableStateOf(prefs.getBoolean("satelite", true)) }
+    val nombres = remember { capaNombres(contexto) }
 
     val mapa = remember {
         MapView(contexto).apply {
-            setTileSource(TileSourceFactory.MAPNIK)
+            setTileSource(if (prefs.getBoolean("satelite", true)) MapaSatelite else TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
             zoomController.setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER)
             controller.setZoom(8.0)
@@ -127,7 +130,7 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
             }, 1200))
         }
     }
-    val iconos = remember { HashMap<Int, BitmapDrawable>() }
+    val iconos = remember { HashMap<String, BitmapDrawable>() }
 
     val permisoNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) { VigiaService.iniciar(contexto); vigia = true }
@@ -213,13 +216,15 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
                     override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean { elegido = null; return true }
                     override fun longPressHelper(p: GeoPoint?): Boolean = false
                 }))
+                if (satelite) mv.overlays.add(nombres)
+                val conEtiqueta = aviones.size <= 60 && mv.zoomLevelDouble >= 6.5
                 for (a in aviones) {
                     val sel = a.hex == elegido
-                    val color = if (sel) 0xFFFF1744.toInt() else colorPorAltura(a)
-                    val clave = color * 31 + if (sel) 1 else 0
+                    val color = if (sel) ROJO_ELEGIDO else AMARILLO_RADAR
+                    val clave = "$color-$sel-${a.esLiviano}"
                     val m = Marker(mv).apply {
                         position = GeoPoint(a.lat, a.lon)
-                        icon = iconos.getOrPut(clave) { iconoAvion(mv, color, if (sel) 1.4f else 1f) }
+                        icon = iconos.getOrPut(clave) { iconoAvion(contexto, color, if (sel) 1.35f else 1f, a.esLiviano) }
                         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                         isFlat = true
                         rotation = rotacionMarcador(a.rumbo)
@@ -227,6 +232,16 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
                         setOnMarkerClickListener { _, _ -> elegido = a.hex; true }
                     }
                     mv.overlays.add(m)
+                    if (conEtiqueta || sel) {
+                        val texto = a.vuelo ?: a.matricula ?: continue
+                        mv.overlays.add(Marker(mv).apply {
+                            position = GeoPoint(a.lat, a.lon)
+                            icon = etiquetaVuelo(contexto, texto, sel)
+                            setAnchor(-0.32f, 0.5f) // a la derecha del avión
+                            setInfoWindow(null)
+                            setOnMarkerClickListener { _, _ -> elegido = a.hex; true }
+                        })
+                    }
                 }
                 mv.invalidate()
             }
@@ -272,6 +287,13 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
             SmallFloatingActionButton(onClick = { mapa.controller.animateTo(MENDOZA, 8.0, 800L) }) {
                 Icon(Icons.Filled.Home, contentDescription = "Volver a Mendoza")
             }
+            SmallFloatingActionButton(onClick = {
+                satelite = !satelite
+                prefs.edit().putBoolean("satelite", satelite).apply()
+                mapa.setTileSource(if (satelite) MapaSatelite else TileSourceFactory.MAPNIK)
+            }) {
+                Text(if (satelite) "MAPA" else "SAT", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
             SmallFloatingActionButton(onClick = { pedidos.trySend(Unit) }) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Actualizar ahora")
             }
@@ -294,7 +316,14 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
             avionSel?.let { FichaAvion(it) { elegido = null } }
         }
 
-        Leyenda(Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(12.dp), visible = avionSel == null)
+        if (avionSel == null) {
+            Text(
+                if (satelite) "Imágenes © Esri, Maxar · datos adsb.lol / adsb.fi" else "© OpenStreetMap · datos adsb.lol / adsb.fi",
+                color = Color.White, fontSize = 10.sp,
+                modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding()
+                    .padding(8.dp).background(Color(0x88000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp)
+            )
+        }
     }
 }
 
@@ -435,37 +464,4 @@ private fun Leyenda(modifier: Modifier, visible: Boolean) {
 fun puntoCardinal(g: Double): String {
     val p = listOf("N", "NE", "E", "SE", "S", "SO", "O", "NO")
     return p[(((g % 360) + 360 + 22.5) / 45).toInt() % 8]
-}
-
-/** Dibuja un avioncito apuntando al norte, del color pedido. */
-fun iconoAvion(mv: MapView, color: Int, escala: Float): BitmapDrawable {
-    val dens = mv.resources.displayMetrics.density
-    val tam = (30 * dens * escala).toInt()
-    val bmp = Bitmap.createBitmap(tam, tam, Bitmap.Config.ARGB_8888)
-    val c = Canvas(bmp)
-    val s = tam / 24f
-    val p = Path().apply {
-        moveTo(12f * s, 1f * s)   // nariz
-        lineTo(13.6f * s, 9f * s)
-        lineTo(23f * s, 14f * s)  // ala derecha
-        lineTo(23f * s, 16f * s)
-        lineTo(13.6f * s, 13.5f * s)
-        lineTo(13.2f * s, 19.5f * s)
-        lineTo(16.5f * s, 22f * s) // cola
-        lineTo(16.5f * s, 23.3f * s)
-        lineTo(12f * s, 22.2f * s)
-        lineTo(7.5f * s, 23.3f * s)
-        lineTo(7.5f * s, 22f * s)
-        lineTo(10.8f * s, 19.5f * s)
-        lineTo(10.4f * s, 13.5f * s)
-        lineTo(1f * s, 16f * s)    // ala izquierda
-        lineTo(1f * s, 14f * s)
-        lineTo(10.4f * s, 9f * s)
-        close()
-    }
-    c.drawPath(p, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; style = Paint.Style.FILL })
-    c.drawPath(p, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        this.color = 0xFF000000.toInt(); style = Paint.Style.STROKE; strokeWidth = 0.9f * dens
-    })
-    return BitmapDrawable(mv.resources, bmp)
 }

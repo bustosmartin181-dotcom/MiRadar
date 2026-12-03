@@ -32,7 +32,12 @@ data class Avion(
     val vientoNudos: Double? = null,
     val temperaturaC: Int? = null,         // temperatura exterior (OAT)
     val segundosDesdePos: Double? = null,  // qué tan fresca es la posición
+    val categoria: String? = null,         // A1 = liviano, A3 = mediano, A5 = pesado, A7 = helicóptero
 ) {
+    /** Avioneta o similar: se dibuja con otra silueta. */
+    val esLiviano: Boolean get() = categoria == "A1" || categoria == "B1" ||
+        (tipo?.uppercase() in setOf("C152", "C172", "C182", "C206", "C208", "C210", "PA28", "PA32", "PA34", "P28A", "BE58", "PC12", "SR22", "TB20", "AMX", "PUCA", "IA58", "IA63"))
+
     val altitudGpsMetros: Int? get() = altitudGpsPies?.let { (it * 0.3048).roundToInt() }
     val velVerdaderaKmh: Int? get() = velVerdaderaNudos?.let { (it * 1.852).roundToInt() }
     val velIndicadaKmh: Int? get() = velIndicadaNudos?.let { (it * 1.852).roundToInt() }
@@ -87,6 +92,7 @@ object ParserAdsb {
                 vientoNudos = a.numero("ws"),
                 temperaturaC = a.numero("oat")?.roundToInt(),
                 segundosDesdePos = a.numero("seen_pos"),
+                categoria = a.texto("category"),
             )
         }
         return salida
