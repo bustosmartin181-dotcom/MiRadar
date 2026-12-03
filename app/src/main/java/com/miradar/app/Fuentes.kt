@@ -34,6 +34,7 @@ object Fuentes {
     /** Dirección del Worker de Cloudflare (ej. https://miradar.tuusuario.workers.dev). */
     @Volatile var urlWorker: String? = null
         private set
+    @Volatile private var workerOpenSkyRotoHasta = 0L
 
     fun usarWorker(url: String?) {
         urlWorker = url?.trim()?.trimEnd('/')?.takeIf { it.startsWith("https://") }
@@ -88,8 +89,11 @@ object Fuentes {
             val c = cajaOpenSky(lat, lon, nm)
             val consulta = String.format(Locale.US, "lamin=%.3f&lomin=%.3f&lamax=%.3f&lomax=%.3f", c[0], c[1], c[2], c[3])
             // 1) por el Worker (usa la cuenta guardada en Cloudflare)
-            val w = urlWorker
-            val porWorker = if (w != null) runCatching { pedir("$w/opensky?$consulta") }.getOrNull() else null
+            // OpenSky no le contesta a Cloudflare (error 522), así que si falla una vez
+            // no se vuelve a probar por el Worker durante 6 horas.
+            val w = urlWorker?.takeIf { ahora >= workerOpenSkyRotoHasta }
+            val porWorker = if (w != null) runCatching { pedir("$w/opensky?$consulta") }
+                .onFailure { workerOpenSkyRotoHasta = ahora + 6 * 3_600_000L }.getOrNull() else null
             if (porWorker != null) {
                 ultimoOpenSky = ParserOpenSky.parsear(porWorker.cuerpo)
                 horaOpenSky = ahora

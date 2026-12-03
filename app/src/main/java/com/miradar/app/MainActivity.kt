@@ -71,8 +71,8 @@ import java.util.Locale
 // Centro de Mendoza (Capital)
 private val MENDOZA = GeoPoint(VigiaService.MENDOZA_LAT, VigiaService.MENDOZA_LON)
 private const val CADA_MS = 30_000L        // actualiza cada 30 segundos
-/** Worker que viene cargado de fábrica (vacío hasta que Martín lo publique). */
-const val WORKER_DE_FABRICA = ""
+/** Worker de Martín en Cloudflare: viene cargado de fábrica (rutas compartidas). */
+const val WORKER_DE_FABRICA = "https://miradar.bustosmartin181.workers.dev"
 private const val MINIMO_ENTRE_MS = 5_000L // al mover el mapa, no más de una consulta cada 5 s
 
 /** Radio de consulta (millas náuticas) para cubrir lo que se ve en pantalla. */
