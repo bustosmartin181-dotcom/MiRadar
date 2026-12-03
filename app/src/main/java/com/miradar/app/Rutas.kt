@@ -74,7 +74,7 @@ private fun JSONObject.txt(k: String): String? =
  */
 object Rutas {
     private const val URL_RUTAS = "http://adsb.im/api/0/routeset"
-    private const val AGENTE = "MiRadar/1.3 (app personal; +https://github.com/bustosmartin181-dotcom/MiRadar)"
+    private const val AGENTE = "MiRadar/1.4 (app personal; +https://github.com/bustosmartin181-dotcom/MiRadar)"
     private const val ESPERA_MS = 31_000L
     private const val OLVIDAR_MS = 30 * 60 * 1000L
 

@@ -100,3 +100,16 @@ fun etiquetaVuelo(c: Context, texto: String, elegido: Boolean): BitmapDrawable {
     lienzo.drawText(texto, 5 * dens, alto - 4.6f * dens, pintura.apply { if (elegido) color = 0xFFFFFFFF.toInt() })
     return BitmapDrawable(c.resources, bmp)
 }
+
+/** Punto azul con borde blanco, como el de Google Maps. */
+fun puntoAzul(c: Context): Bitmap {
+    val dens = c.resources.displayMetrics.density
+    val tam = (22 * dens).toInt()
+    val bmp = Bitmap.createBitmap(tam, tam, Bitmap.Config.ARGB_8888)
+    val l = Canvas(bmp)
+    val m = tam / 2f
+    l.drawCircle(m, m, m, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x552196F3 })
+    l.drawCircle(m, m, 7.5f * dens, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() })
+    l.drawCircle(m, m, 5.5f * dens, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E88E5.toInt() })
+    return bmp
+}

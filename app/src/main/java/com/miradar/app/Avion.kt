@@ -33,6 +33,7 @@ data class Avion(
     val temperaturaC: Int? = null,         // temperatura exterior (OAT)
     val segundosDesdePos: Double? = null,  // qué tan fresca es la posición
     val categoria: String? = null,         // A1 = liviano, A3 = mediano, A5 = pesado, A7 = helicóptero
+    val estimado: Boolean = false,         // posición calculada (no recibida recién)
 ) {
     /** Avioneta o similar: se dibuja con otra silueta. */
     val esLiviano: Boolean get() = categoria == "A1" || categoria == "B1" ||
@@ -105,14 +106,77 @@ object ParserAdsb {
         (opt(k) as? Number)?.toDouble()
 }
 
-/** Junta dos listas sin repetir aviones: si está en las dos, se queda con la posición más nueva. */
-fun juntarAviones(a: List<Avion>, b: List<Avion>): List<Avion> {
+/**
+ * Junta listas sin repetir aviones. Si un avión está en varias, usa la posición más nueva
+ * y completa los datos que le falten (matrícula, modelo, etc.) con los de la otra fuente.
+ */
+fun juntarAviones(vararg listas: List<Avion>): List<Avion> {
     val porHex = LinkedHashMap<String, Avion>()
-    for (av in a + b) {
+    for (av in listas.flatMap { it }) {
         val previo = porHex[av.hex]
-        if (previo == null || (av.segundosDesdePos ?: 99.0) < (previo.segundosDesdePos ?: 99.0)) porHex[av.hex] = av
+        porHex[av.hex] = if (previo == null) av else {
+            val (nuevo, viejo) = if ((av.segundosDesdePos ?: 99.0) < (previo.segundosDesdePos ?: 99.0)) av to previo else previo to av
+            nuevo.completarCon(viejo)
+        }
     }
     return porHex.values.toList()
+}
+
+private fun Avion.completarCon(o: Avion) = copy(
+    vuelo = vuelo ?: o.vuelo, matricula = matricula ?: o.matricula, tipo = tipo ?: o.tipo,
+    descripcion = descripcion ?: o.descripcion, operador = operador ?: o.operador,
+    altitudPies = altitudPies ?: o.altitudPies, velocidadNudos = velocidadNudos ?: o.velocidadNudos,
+    rumbo = rumbo ?: o.rumbo, ascensoPiesMin = ascensoPiesMin ?: o.ascensoPiesMin, squawk = squawk ?: o.squawk,
+    militar = militar || o.militar, altitudGpsPies = altitudGpsPies ?: o.altitudGpsPies,
+    velVerdaderaNudos = velVerdaderaNudos ?: o.velVerdaderaNudos, velIndicadaNudos = velIndicadaNudos ?: o.velIndicadaNudos,
+    mach = mach ?: o.mach, vientoDesde = vientoDesde ?: o.vientoDesde, vientoNudos = vientoNudos ?: o.vientoNudos,
+    temperaturaC = temperaturaC ?: o.temperaturaC, categoria = categoria ?: o.categoria,
+)
+
+/** Mueve el avión según su rumbo y velocidad (posición estimada), como hacen los radares. */
+fun Avion.estimarDespuesDe(segundos: Double): Avion {
+    val v = velocidadNudos ?: return this
+    val r = rumbo ?: return this
+    if (enTierra || segundos <= 0) return this
+    val km = v * 1.852 * segundos / 3600.0
+    val dLat = km * cos(Math.toRadians(r)) / 111.32
+    val dLon = km * sin(Math.toRadians(r)) / (111.32 * cos(Math.toRadians(lat)))
+    return copy(lat = lat + dLat, lon = lon + dLon, segundosDesdePos = (segundosDesdePos ?: 0.0) + segundos, estimado = true)
+}
+
+/** Lee la respuesta de OpenSky (/states/all), que viene en listas en vez de objetos. */
+object ParserOpenSky {
+    fun parsear(json: String): List<Avion> {
+        val raiz = JSONObject(json)
+        val ahora = raiz.optDouble("time", 0.0)
+        val estados = raiz.optJSONArray("states") ?: return emptyList()
+        val salida = ArrayList<Avion>()
+        for (i in 0 until estados.length()) {
+            val e = estados.optJSONArray(i) ?: continue
+            if (e.isNull(5) || e.isNull(6)) continue
+            val tierra = e.optBoolean(8, false)
+            fun num(k: Int): Double? = if (e.isNull(k)) null else e.optDouble(k).takeIf { !it.isNaN() }
+            val altM = num(7) ?: num(13)
+            val cat = if (e.length() > 17 && !e.isNull(17)) e.optInt(17, 0) else 0
+            salida += Avion(
+                hex = e.optString(0).lowercase(),
+                vuelo = if (e.isNull(1)) null else e.optString(1).trim().ifEmpty { null },
+                matricula = null, tipo = null, descripcion = null, operador = null,
+                lat = e.getDouble(6), lon = e.getDouble(5),
+                altitudPies = if (tierra) 0 else altM?.let { (it / 0.3048).roundToInt() },
+                enTierra = tierra,
+                velocidadNudos = num(9)?.let { it * 1.943844 },
+                rumbo = num(10),
+                ascensoPiesMin = num(11)?.let { (it * 196.85).roundToInt() },
+                squawk = if (e.isNull(14)) null else e.optString(14).ifEmpty { null },
+                militar = false,
+                altitudGpsPies = num(13)?.let { (it / 0.3048).roundToInt() },
+                segundosDesdePos = num(3)?.let { if (ahora > 0) ahora - it else null },
+                categoria = when (cat) { 2 -> "A1"; 3 -> "A2"; 4 -> "A3"; 6 -> "A5"; 8 -> "A7"; else -> null },
+            )
+        }
+        return salida
+    }
 }
 
 /** Distancia en km entre dos puntos (fórmula de haversine). */

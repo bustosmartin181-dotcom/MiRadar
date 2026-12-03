@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
@@ -58,6 +59,8 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
+import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -133,6 +136,35 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
     }
     val iconos = remember { HashMap<String, BitmapDrawable>() }
 
+    // Localizador: punto azul con tu ubicación
+    val yo = remember {
+        MyLocationNewOverlay(GpsMyLocationProvider(contexto), mapa).apply {
+            val punto = puntoAzul(contexto)
+            setPersonIcon(punto)
+            setDirectionIcon(punto)
+            setPersonAnchor(0.5f, 0.5f)
+            setDirectionAnchor(0.5f, 0.5f)
+            isDrawAccuracyEnabled = true
+        }
+    }
+    fun tengoPermisoUbicacion() =
+        ContextCompat.checkSelfPermission(contexto, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(contexto, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    var ubicacionOn by remember { mutableStateOf(tengoPermisoUbicacion()) }
+    fun irAMiUbicacion() {
+        yo.enableMyLocation()
+        val aca = yo.myLocation
+        if (aca != null) mapa.controller.animateTo(aca, 11.0, 800L)
+        else {
+            Toast.makeText(contexto, "Buscando tu ubicación…", Toast.LENGTH_SHORT).show()
+            yo.runOnFirstFix { mapa.post { yo.myLocation?.let { mapa.controller.animateTo(it, 11.0, 800L) } } }
+        }
+    }
+    val permisoUbicacion = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        if (r.values.any { it }) { ubicacionOn = true; irAMiUbicacion() }
+        else Toast.makeText(contexto, "Sin permiso de ubicación no te puedo mostrar en el mapa", Toast.LENGTH_LONG).show()
+    }
+
     val permisoNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) { VigiaService.iniciar(contexto); vigia = true }
         else Toast.makeText(contexto, "Sin permiso de notificaciones no te puedo avisar", Toast.LENGTH_LONG).show()
@@ -193,6 +225,7 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
     LaunchedEffect(Unit) {
         ciclo.repeatOnLifecycle(Lifecycle.State.STARTED) {
             mapa.onResume()
+            if (ubicacionOn) yo.enableMyLocation()
             try {
                 var ultimaConsulta = 0L
                 while (true) {
@@ -203,6 +236,7 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
                     withTimeoutOrNull(CADA_MS) { pedidos.receive() }
                 }
             } finally {
+                yo.disableMyLocation()
                 mapa.onPause()
             }
         }
@@ -220,6 +254,7 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
                 }))
                 @Suppress("UNUSED_EXPRESSION") rutasVersion // redibuja cuando llegan rutas nuevas
                 if (satelite) mv.overlays.add(nombres)
+                if (ubicacionOn) mv.overlays.add(yo)
                 val conEtiqueta = aviones.size <= 60 && mv.zoomLevelDouble >= 6.5
                 for (a in aviones) {
                     val sel = a.hex == elegido
@@ -287,6 +322,12 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
             Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            SmallFloatingActionButton(onClick = {
+                if (tengoPermisoUbicacion()) { ubicacionOn = true; irAMiUbicacion() }
+                else permisoUbicacion.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            }) {
+                Icon(Icons.Filled.LocationOn, contentDescription = "Dónde estoy")
+            }
             SmallFloatingActionButton(onClick = { mapa.controller.animateTo(MENDOZA, 8.0, 800L) }) {
                 Icon(Icons.Filled.Home, contentDescription = "Volver a Mendoza")
             }
@@ -316,12 +357,12 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
             exit = slideOutVertically { it },
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
-            avionSel?.let { rutasVersion; FichaAvion(it, Rutas.de(it.vuelo)) { elegido = null } }
+            avionSel?.let { rutasVersion; FichaAvion(it, Rutas.de(it.vuelo), if (ubicacionOn) yo.myLocation else null) { elegido = null } }
         }
 
         if (avionSel == null) {
             Text(
-                if (satelite) "Imágenes © Esri, Maxar · datos adsb.lol / adsb.fi" else "© OpenStreetMap · datos adsb.lol / adsb.fi",
+                if (satelite) "Imágenes © Esri, Maxar · datos adsb.lol / adsb.fi / OpenSky" else "© OpenStreetMap · datos adsb.lol / adsb.fi / OpenSky",
                 color = Color.White, fontSize = 10.sp,
                 modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding()
                     .padding(8.dp).background(Color(0x88000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp)
@@ -331,7 +372,7 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
 }
 
 @Composable
-fun FichaAvion(a: Avion, ruta: Ruta?, cerrar: () -> Unit) {
+fun FichaAvion(a: Avion, ruta: Ruta?, aca: GeoPoint?, cerrar: () -> Unit) {
     Surface(
         color = Color(0xF2101A26),
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
@@ -352,6 +393,7 @@ fun FichaAvion(a: Avion, ruta: Ruta?, cerrar: () -> Unit) {
                     (Modelos.aerolinea(a.vuelo) ?: a.operador)?.let { Text(it, color = Color(0xFFB0BEC5), fontSize = 13.sp) }
                 }
                 if (a.militar) Etiqueta("MILITAR", Color(0xFF2E7D32))
+                if (a.estimado) { Spacer(Modifier.width(4.dp)); Etiqueta("ESTIMADO", Color(0xFF546E7A)) }
                 IconButton(onClick = cerrar) { Icon(Icons.Filled.Close, "Cerrar", tint = Color.White) }
             }
             ruta?.let { BloqueRuta(it, a) }
@@ -375,7 +417,8 @@ fun FichaAvion(a: Avion, ruta: Ruta?, cerrar: () -> Unit) {
                     }
                 } ?: "—", Modifier.weight(1f))
                 Dato("Squawk", a.squawk ?: "—", Modifier.weight(1f))
-                Dato("A Mendoza", "${distanciaKm(a.lat, a.lon, MENDOZA.latitude, MENDOZA.longitude).toInt()} km", Modifier.weight(1f))
+                if (aca != null) Dato("De vos", "${distanciaKm(a.lat, a.lon, aca.latitude, aca.longitude).toInt()} km", Modifier.weight(1f))
+                else Dato("A Mendoza", "${distanciaKm(a.lat, a.lon, MENDOZA.latitude, MENDOZA.longitude).toInt()} km", Modifier.weight(1f))
             }
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth()) {
