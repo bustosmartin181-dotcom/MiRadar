@@ -169,7 +169,12 @@ fun PanelCuenta(c: Context, cerrar: () -> Unit) {
                     Text("Guardar servidor", fontWeight = FontWeight.Bold)
                 }
                 HorizontalDivider(color = Color(0x22FFFFFF))
-                Text("Cuenta OpenSky en este celu (opcional si usás el Worker)", color = AMARILLO, fontWeight = FontWeight.Bold)
+                Text("Cuenta OpenSky propia (opcional)", color = AMARILLO, fontWeight = FontWeight.Bold)
+                Text(
+                    if (BuildConfig.OPENSKY_ID.isNotBlank()) "La app ya trae una cuenta incluida. Cargá una propia solo si querés tus propios créditos."
+                    else "Esta versión no trae cuenta incluida: sin cuenta, OpenSky se consulta cada 3 minutos.",
+                    color = Color.White, fontSize = 13.sp
+                )
                 Text(
                     "1. Registrate gratis en opensky-network.org\n2. Entrá a My OpenSky → Account\n3. Creá un \"API client\" y copiá acá el client_id y el client_secret.\n\nQuedan guardados solo en este celular.",
                     color = Color.White, fontSize = 14.sp
@@ -186,7 +191,7 @@ fun PanelCuenta(c: Context, cerrar: () -> Unit) {
                     }
                     OutlinedButton(onClick = {
                         prefs.edit().remove("os_id").remove("os_secreto").apply()
-                        Fuentes.usarCuentaOpenSky(null, null)
+                        Fuentes.usarCuentaOpenSky(BuildConfig.OPENSKY_ID, BuildConfig.OPENSKY_SECRETO) // vuelve a la de la app
                         id = ""; secreto = ""
                     }) { Text("Borrar cuenta") }
                 }

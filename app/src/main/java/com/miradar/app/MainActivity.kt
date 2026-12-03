@@ -92,7 +92,10 @@ class MainActivity : ComponentActivity() {
         }
         hexPedido.value = intent?.getStringExtra(VigiaService.EXTRA_HEX)
         getSharedPreferences("miradar", MODE_PRIVATE).let {
-            Fuentes.usarCuentaOpenSky(it.getString("os_id", null), it.getString("os_secreto", null))
+            // Si este celu tiene su propia cuenta, usa esa; si no, la que viene en la app
+            val propia = !it.getString("os_id", null).isNullOrBlank()
+            if (propia) Fuentes.usarCuentaOpenSky(it.getString("os_id", null), it.getString("os_secreto", null))
+            else Fuentes.usarCuentaOpenSky(BuildConfig.OPENSKY_ID, BuildConfig.OPENSKY_SECRETO)
             Fuentes.usarWorker(it.getString("worker", WORKER_DE_FABRICA))
         }
         enableEdgeToEdge()

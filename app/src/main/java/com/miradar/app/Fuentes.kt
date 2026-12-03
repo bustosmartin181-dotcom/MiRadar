@@ -20,9 +20,9 @@ object Fuentes {
         String.format(Locale.US, "https://opendata.adsb.fi/api/v2/lat/%.4f/lon/%.4f/dist/%d", lat, lon, nm)
 
     // ---- OpenSky: sin cuenta da 400 créditos por día (consulta cada 3 min);
-    //      con cuenta gratis da 4.000 (consulta cada 45 s).
+    //      con cuenta gratis da 4.000 (consulta cada 60 s).
     private const val OPENSKY_CADA_MS = 180_000L
-    private const val OPENSKY_CON_CUENTA_MS = 45_000L
+    private const val OPENSKY_CON_CUENTA_MS = 60_000L // cuenta compartida: cada 60 s para que alcance para todos
     private const val URL_TOKEN = "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token"
     @Volatile private var cuenta: Pair<String, String>? = null
     @Volatile private var token: String? = null

@@ -23,8 +23,11 @@ android {
         applicationId = "com.miradar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.6"
+        versionCode = 8
+        versionName = "1.7"
+        // Cuenta OpenSky de Martín: llega desde los Secrets de GitHub al compilar (nunca está en el código)
+        buildConfigField("String", "OPENSKY_ID", "\"" + (System.getenv("OPENSKY_ID") ?: "") + "\"")
+        buildConfigField("String", "OPENSKY_SECRETO", "\"" + (System.getenv("OPENSKY_SECRETO") ?: "") + "\"")
     }
 
     signingConfigs {
@@ -51,7 +54,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 }
 
 dependencies {
