@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- adsb.im pide usar http (sin s) para buscar rutas; solo ese sitio queda permitido. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">adsb.im</domain>
+    </domain-config>
+</network-security-config>

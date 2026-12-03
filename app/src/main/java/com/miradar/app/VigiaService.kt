@@ -77,9 +77,11 @@ class VigiaService : Service() {
         }.getOrNull() ?: return
         val ahora = System.currentTimeMillis()
         val nm = getSystemService(NotificationManager::class.java)
-        for (a in avionesParaAvisar(aviones, avisados, ahora, MENDOZA_LAT, MENDOZA_LON)) {
+        val nuevos = avionesParaAvisar(aviones, avisados, ahora, MENDOZA_LAT, MENDOZA_LON)
+        if (nuevos.isNotEmpty()) runCatching { Rutas.completar(nuevos) }
+        for (a in nuevos) {
             avisados[a.hex] = ahora
-            val (titulo, cuerpo) = textoAviso(a)
+            val (titulo, cuerpo) = textoAviso(a, Rutas.de(a.vuelo))
             val abrir = PendingIntent.getActivity(
                 this, a.hex.hashCode(),
                 Intent(this, MainActivity::class.java)

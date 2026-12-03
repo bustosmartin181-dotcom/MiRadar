@@ -8,6 +8,7 @@
 
     <application
         android:allowBackup="true"
+        android:networkSecurityConfig="@xml/red"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="Mi Radar"

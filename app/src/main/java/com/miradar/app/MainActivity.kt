@@ -109,6 +109,7 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
     var error by remember { mutableStateOf<String?>(null) }
     var cargando by remember { mutableStateOf(false) }
     var vigia by remember { mutableStateOf(VigiaService.activo(contexto)) }
+    var rutasVersion by remember { mutableStateOf(0) }
     val pedidos = remember { Channel<Unit>(Channel.CONFLATED) }
     val prefs = remember { contexto.getSharedPreferences("miradar", android.content.Context.MODE_PRIVATE) }
     var satelite by remember { mutableStateOf(prefs.getBoolean("satelite", true)) }
@@ -162,6 +163,7 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
             )
             aviones = r.aviones
             restantes = r.consultasRestantes ?: restantes
+            if (Rutas.completar(r.aviones)) rutasVersion++
             ultima = System.currentTimeMillis()
             error = null
             // Si se abrió desde un aviso, muestra ese avión
@@ -216,6 +218,7 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
                     override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean { elegido = null; return true }
                     override fun longPressHelper(p: GeoPoint?): Boolean = false
                 }))
+                @Suppress("UNUSED_EXPRESSION") rutasVersion // redibuja cuando llegan rutas nuevas
                 if (satelite) mv.overlays.add(nombres)
                 val conEtiqueta = aviones.size <= 60 && mv.zoomLevelDouble >= 6.5
                 for (a in aviones) {
@@ -233,7 +236,7 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
                     }
                     mv.overlays.add(m)
                     if (conEtiqueta || sel) {
-                        val texto = a.vuelo ?: a.matricula ?: continue
+                        val texto = Rutas.de(a.vuelo)?.codigos ?: a.vuelo ?: a.matricula ?: continue
                         mv.overlays.add(Marker(mv).apply {
                             position = GeoPoint(a.lat, a.lon)
                             icon = etiquetaVuelo(contexto, texto, sel)
@@ -313,7 +316,7 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
             exit = slideOutVertically { it },
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
-            avionSel?.let { FichaAvion(it) { elegido = null } }
+            avionSel?.let { rutasVersion; FichaAvion(it, Rutas.de(it.vuelo)) { elegido = null } }
         }
 
         if (avionSel == null) {
@@ -328,7 +331,7 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
 }
 
 @Composable
-fun FichaAvion(a: Avion, cerrar: () -> Unit) {
+fun FichaAvion(a: Avion, ruta: Ruta?, cerrar: () -> Unit) {
     Surface(
         color = Color(0xF2101A26),
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
@@ -351,6 +354,7 @@ fun FichaAvion(a: Avion, cerrar: () -> Unit) {
                 if (a.militar) Etiqueta("MILITAR", Color(0xFF2E7D32))
                 IconButton(onClick = cerrar) { Icon(Icons.Filled.Close, "Cerrar", tint = Color.White) }
             }
+            ruta?.let { BloqueRuta(it, a) }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth()) {
                 Dato("Altura", when {
@@ -422,6 +426,45 @@ fun FichaAvion(a: Avion, cerrar: () -> Unit) {
         }
     }
 }
+
+@Composable
+private fun BloqueRuta(r: Ruta, a: Avion) {
+    val p = progreso(r, a)
+    Spacer(Modifier.height(10.dp))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+        Column(Modifier.weight(1f)) {
+            Text(r.origen.codigo, color = Color(0xFFFFD21F), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text(r.origen.corto, color = Color(0xFFB0BEC5), fontSize = 13.sp)
+        }
+        Text("✈", color = Color.White, fontSize = 20.sp, modifier = Modifier.padding(bottom = 10.dp))
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+            Text(r.destino.codigo, color = Color(0xFFFFD21F), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text(r.destino.corto, color = Color(0xFFB0BEC5), fontSize = 13.sp)
+        }
+    }
+    if (r.aeropuertos.size > 2) {
+        Text("Escalas: " + r.aeropuertos.drop(1).dropLast(1).joinToString { "${it.corto} (${it.codigo})" },
+            color = Color(0xFFB0BEC5), fontSize = 12.sp)
+    }
+    Spacer(Modifier.height(6.dp))
+    LinearProgressIndicator(
+        progress = { p.fraccion },
+        modifier = Modifier.fillMaxWidth().height(5.dp),
+        color = Color(0xFFFFD21F),
+        trackColor = Color(0x33FFFFFF),
+    )
+    Spacer(Modifier.height(4.dp))
+    Row(Modifier.fillMaxWidth()) {
+        Text("${"%,d".format(p.recorridoKm).replace(',', '.')} km recorridos", color = Color(0xFFB0BEC5), fontSize = 12.sp)
+        Spacer(Modifier.weight(1f))
+        Text(
+            "${"%,d".format(p.faltaKm).replace(',', '.')} km" + (p.minutosParaLlegar?.let { ", llega en ${horasMin(it)}" } ?: ""),
+            color = Color(0xFFB0BEC5), fontSize = 12.sp
+        )
+    }
+}
+
+fun horasMin(min: Int): String = if (min >= 60) "${min / 60} h ${min % 60} min" else "$min min"
 
 @Composable
 private fun Dato(rotulo: String, valor: String, modifier: Modifier) {

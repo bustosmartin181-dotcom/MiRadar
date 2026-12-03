@@ -1,0 +1,74 @@
+[
+  {
+    "_airport_codes_iata": "SCL-PMC",
+    "_airports": [
+      {
+        "alt_feet": 1555.0,
+        "alt_meters": 473.96,
+        "countryiso2": "CL",
+        "iata": "SCL",
+        "icao": "SCEL",
+        "lat": -33.393002,
+        "location": "Santiago",
+        "lon": -70.785797,
+        "name": "Comodoro Arturo Merino Benítez International Airport"
+      },
+      {
+        "alt_feet": 294.0,
+        "alt_meters": 89.61,
+        "countryiso2": "CL",
+        "iata": "PMC",
+        "icao": "SCTE",
+        "lat": -41.4389,
+        "location": "Puerto Montt",
+        "lon": -73.094002,
+        "name": "El Tepual Airport"
+      }
+    ],
+    "airline_code": "LXP",
+    "airport_codes": "SCEL-SCTE",
+    "callsign": "LXP257",
+    "number": "257",
+    "plausible": true
+  },
+  {
+    "_airport_codes_iata": "MDZ-AEP",
+    "_airports": [
+      {
+        "alt_feet": 2310.0,
+        "alt_meters": 704.09,
+        "countryiso2": "AR",
+        "iata": "MDZ",
+        "icao": "SAME",
+        "lat": -32.831699,
+        "location": "Mendoza",
+        "lon": -68.7929,
+        "name": "El Plumerillo Airport"
+      },
+      {
+        "alt_feet": 18.0,
+        "alt_meters": 5.49,
+        "countryiso2": "AR",
+        "iata": "AEP",
+        "icao": "SABE",
+        "lat": -34.5592,
+        "location": "Buenos Aires",
+        "lon": -58.4156,
+        "name": "Jorge Newbery Airpark"
+      }
+    ],
+    "airline_code": "ARG",
+    "airport_codes": "SAME-SABE",
+    "callsign": "ARG1405",
+    "number": "1405",
+    "plausible": true
+  },
+  {
+    "_airport_codes_iata": "unknown",
+    "_airports": [],
+    "airline_code": "unknown",
+    "airport_codes": "unknown",
+    "callsign": "ZZZ999",
+    "number": "unknown"
+  }
+]
