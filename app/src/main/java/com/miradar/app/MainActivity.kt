@@ -56,6 +56,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.DelayedMapListener
@@ -107,6 +108,7 @@ class MainActivity : ComponentActivity() {
             if (propia) Fuentes.usarCuentaOpenSky(it.getString("os_id", null), it.getString("os_secreto", null))
             else Fuentes.usarCuentaOpenSky(BuildConfig.OPENSKY_ID, BuildConfig.OPENSKY_SECRETO)
             Fuentes.usarWorker(it.getString("worker", WORKER_DE_FABRICA))
+            Horarios.clave = it.getString("aerodatabox", null)?.takeIf { k -> k.isNotBlank() } ?: BuildConfig.AERODATABOX_KEY
         }
         enableEdgeToEdge()
         setContent {
@@ -722,14 +724,8 @@ fun FichaAvion(
                 }
             }
             Spacer(Modifier.height(12.dp))
-            // Lugar reservado para horarios y demoras (próxima versión, vía Cloudflare)
-            Surface(color = Color(0x22FFFFFF), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    "Horario y demoras: próximamente",
-                    color = Color(0xFF90A4AE), fontSize = 13.sp,
-                    modifier = Modifier.padding(10.dp)
-                )
-            }
+            // Horario y demoras oficiales (AeroDataBox)
+            BloqueHorario(a)
         }
     }
 }
@@ -831,6 +827,85 @@ private fun ResumenWikipedia(tipo: String?) {
             modifier = Modifier.clickable { abierto = !abierto }.padding(end = 16.dp))
         Text("Leer en Wikipedia ↗", color = Color(0xFFFFD21F), fontSize = 13.sp,
             modifier = Modifier.clickable { runCatching { abrir.openUri(res.link) } })
+    }
+}
+
+/** Horarios programados, reales y demoras. Solo consulta cuando tocás el botón. */
+@Composable
+private fun BloqueHorario(a: Avion) {
+    val vuelo = a.vuelo?.takeIf { it.length >= 4 && it.take(3).all { c -> c.isLetter() } } ?: return
+    if (!Horarios.disponible) return
+    var h by remember(vuelo) { mutableStateOf(Horarios.enMemoria(vuelo)) }
+    var cargando by remember(vuelo) { mutableStateOf(false) }
+    var mensaje by remember(vuelo) { mutableStateOf<String?>(null) }
+    var consultado by remember(vuelo) { mutableStateOf(h != null) }
+    val alcance = rememberCoroutineScope()
+    Surface(color = Color(0x22FFFFFF), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Text("Horario y demoras", color = Color(0xFF81D4FA), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            val hh = h
+            when {
+                hh != null -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                        Text(hh.numero, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Etiqueta(hh.estado.uppercase(), when (hh.estado) {
+                            "Cancelado", "Posiblemente cancelado", "Desviado" -> Color(0xFFD32F2F)
+                            "Demorado" -> Color(0xFFEF6C00)
+                            "Aterrizó" -> Color(0xFF2E7D32)
+                            else -> Color(0xFF1565C0)
+                        })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth()) {
+                        ColumnaTramo("SALIDA", hh.salida, Modifier.weight(1f))
+                        Spacer(Modifier.width(10.dp))
+                        ColumnaTramo("LLEGADA", hh.llegada, Modifier.weight(1f))
+                    }
+                    Text("Horas locales de cada aeropuerto · datos AeroDataBox", color = Color(0xFF78909C), fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                }
+                consultado && mensaje == null -> Text("No hay horario publicado para $vuelo (puede ser privado, militar o un vuelo no comercial).", color = Color(0xFFB0BEC5), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                else -> {
+                    Button(
+                        onClick = {
+                            cargando = true; mensaje = null
+                            alcance.launch {
+                                Horarios.consultar(vuelo).onSuccess { h = it; consultado = true }.onFailure { mensaje = it.message }
+                                cargando = false
+                            }
+                        },
+                        enabled = !cargando,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1565C0), contentColor = Color.White),
+                    ) { Text(if (cargando) "Consultando…" else "Ver horario y demoras", fontWeight = FontWeight.Bold) }
+                    Horarios.unidadesRestantes?.let {
+                        Text("Te quedan ${it / 2} consultas de horarios este mes", color = Color(0xFF78909C), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+            }
+            mensaje?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun ColumnaTramo(rotulo: String, t: Tramo, modifier: Modifier) {
+    Column(modifier) {
+        Text("$rotulo ${t.iata ?: ""}", color = Color(0xFF90A4AE), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        t.ciudad?.let { Text(it, color = Color(0xFFB0BEC5), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Text("Programada ${t.horaLocalProgramada ?: "—"}", color = Color.White, fontSize = 14.sp)
+        t.horaLocalReal?.let { Text("${t.tipoReal?.replaceFirstChar { c -> c.uppercase() } ?: "Real"} $it", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+        t.demoraMin?.let { d ->
+            val (txt, col) = when {
+                d >= 15 -> "Demora de ${horasMin(d)}" to Color(0xFFFF8A65)
+                d > 0 -> "$d min tarde" to Color(0xFFFFD54F)
+                d < -2 -> "${-d} min antes" to Color(0xFF81C784)
+                else -> "En horario" to Color(0xFF81C784)
+            }
+            Text(txt, color = col, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+        val extra = listOfNotNull(t.terminal?.let { "Terminal $it" }, t.puerta?.let { "Puerta $it" }, t.pista?.let { "Pista $it" }, t.cinta?.let { "Cinta $it" })
+        if (extra.isNotEmpty()) Text(extra.joinToString(" · "), color = Color(0xFFB0BEC5), fontSize = 12.sp)
     }
 }
 
