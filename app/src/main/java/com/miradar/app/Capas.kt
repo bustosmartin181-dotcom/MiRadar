@@ -120,6 +120,7 @@ data class Ajustes(
     val cartas: Boolean = false,
     val aeropuertos: Boolean = true,
     val ubicacion: Boolean = true,
+    val satelites: Boolean = true,
     // Visibilidad
     val enTierra: Boolean = true,
     val livianos: Boolean = true,
@@ -130,7 +131,7 @@ data class Ajustes(
     fun guardar(p: SharedPreferences) = p.edit()
         .putString("aj_tipo", tipo.name).putFloat("aj_brillo", brillo).putString("aj_etiq", etiquetas.name)
         .putBoolean("aj_dianoche", diaNoche).putBoolean("aj_fir", fir).putBoolean("aj_cartas", cartas)
-        .putBoolean("aj_aeropuertos", aeropuertos).putBoolean("aj_ubicacion", ubicacion)
+        .putBoolean("aj_aeropuertos", aeropuertos).putBoolean("aj_ubicacion", ubicacion).putBoolean("aj_satelites", satelites)
         .putBoolean("aj_tierra", enTierra).putBoolean("aj_livianos", livianos).putBoolean("aj_militares", militares)
         .putBoolean("aj_estimados", estimados).putInt("aj_altmin", altMinM)
         .apply()
@@ -153,6 +154,7 @@ data class Ajustes(
                 cartas = p.getBoolean("aj_cartas", false),
                 aeropuertos = p.getBoolean("aj_aeropuertos", true),
                 ubicacion = p.getBoolean("aj_ubicacion", true),
+                satelites = p.getBoolean("aj_satelites", true),
                 enTierra = p.getBoolean("aj_tierra", true),
                 livianos = p.getBoolean("aj_livianos", true),
                 militares = p.getBoolean("aj_militares", true),

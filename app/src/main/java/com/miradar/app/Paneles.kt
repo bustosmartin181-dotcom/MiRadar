@@ -364,6 +364,7 @@ private fun PestañaMapa(aj: Ajustes, cambiar: (Ajustes) -> Unit) {
         Interruptor("Cartas aeronáuticas (OpenAIP)", "Radiofaros, espacios aéreos y puntos de notificación", aj.cartas) { cambiar(aj.copy(cartas = it)) }
         Interruptor("Indicadores de aeropuertos", null, aj.aeropuertos) { cambiar(aj.copy(aeropuertos = it)) }
         Interruptor("Mostrar mi ubicación", "Punto azul donde estás", aj.ubicacion) { cambiar(aj.copy(ubicacion = it)) }
+        Interruptor("Satélites en vivo", "Estación Espacial, Tiangong y otras naves tripuladas (datos de CelesTrak)", aj.satelites) { cambiar(aj.copy(satelites = it)) }
         Spacer(Modifier.height(24.dp))
     }
 }

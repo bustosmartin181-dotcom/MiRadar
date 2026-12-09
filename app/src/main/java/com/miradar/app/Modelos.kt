@@ -88,7 +88,8 @@ fun textoAviso(a: Avion, ruta: Ruta? = null): Pair<String, String> {
     val mod = Modelos.buscar(a.tipo)
     val aero = Modelos.aerolinea(a.vuelo) ?: a.operador
     val titulo = buildString {
-        append("✈ Pasa sobre Mendoza: ").append(a.titulo)
+        if (a.emergencia != null) append("🚨 ").append(a.squawk).append(" EMERGENCIA sobre Mendoza: ").append(a.titulo)
+        else append("✈ Pasa sobre Mendoza: ").append(a.titulo)
         aero?.let { append(" · ").append(it) }
     }
     val altura = when {
@@ -98,6 +99,7 @@ fun textoAviso(a: Avion, ruta: Ruta? = null): Pair<String, String> {
     }
     val tendencia = a.ascensoMs?.let { if (it > 1) ", subiendo" else if (it < -1) ", bajando" else "" } ?: ""
     val cuerpo = buildString {
+        a.emergencia?.let { append("Está declarando: ").append(it).append('\n') }
         ruta?.let { append(it.texto).append('\n') }
         append(mod?.nombre ?: a.descripcion ?: a.tipo ?: "Modelo desconocido")
         a.matricula?.let { append(" · ").append(it) }

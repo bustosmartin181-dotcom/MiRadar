@@ -26,6 +26,10 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".AvisoSatelite"
+            android:exported="false" />
+
         <service
             android:name=".VigiaService"
             android:exported="false"

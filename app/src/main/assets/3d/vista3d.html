@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Mi Radar 3D</title>
+<link rel="stylesheet" href="maplibre-gl.css">
+<style>
+  html, body, #mapa { margin: 0; padding: 0; width: 100%; height: 100%; background: #0b1520; overflow: hidden; }
+  body { font-family: sans-serif; color: #fff; }
+  .barra { position: absolute; top: 0; left: 0; right: 0; padding: 10px 12px; padding-top: calc(10px + env(safe-area-inset-top));
+    display: flex; align-items: center; gap: 8px; background: linear-gradient(#0b1520ee, #0b152000); pointer-events: none; }
+  .barra b { font-size: 18px; }
+  .barra .sub { font-size: 12px; color: #b0bec5; }
+  .boton { pointer-events: auto; background: #101a26e6; color: #fff; border: 1px solid #ffffff33; border-radius: 10px;
+    padding: 9px 12px; font-size: 14px; font-weight: bold; }
+  .derecha { margin-left: auto; display: flex; gap: 6px; }
+  #ficha { position: absolute; left: 10px; right: 10px; bottom: 64px; background: #101a26f2; border-radius: 14px; padding: 12px 14px;
+    display: none; box-shadow: 0 4px 16px #0008; }
+  #ficha .t { font-size: 20px; font-weight: bold; }
+  #ficha .g { color: #b0bec5; font-size: 13px; margin-top: 2px; }
+  #ficha .emer { background: #d50000; border-radius: 6px; padding: 6px 8px; margin-top: 6px; font-weight: bold; }
+  #ficha .datos { display: flex; gap: 14px; margin-top: 8px; font-size: 15px; font-weight: bold; }
+  #ficha .datos span { display: block; font-size: 11px; color: #b0bec5; font-weight: normal; }
+  #ficha .x { position: absolute; right: 8px; top: 6px; font-size: 22px; background: none; border: 0; color: #fff; }
+  #aviso { position: absolute; left: 0; right: 0; top: 45%; text-align: center; color: #b0bec5; font-size: 14px; }
+  .maplibregl-ctrl-attrib { font-size: 10px; }
+  .maplibregl-ctrl-top-right { top: calc(58px + env(safe-area-inset-top)); }
+</style>
+</head>
+<body>
+<div id="mapa"></div>
+<div id="aviso">Cargando el mapa 3D…</div>
+<div class="barra">
+  <div><b>Mi Radar 3D</b><div class="sub" id="cuantos">Dos dedos hacia arriba o abajo para inclinar</div></div>
+  <div class="derecha">
+    <button class="boton" id="btnInclinar">⛰ Inclinar</button>
+    <button class="boton" id="btnCerrar">✕</button>
+  </div>
+</div>
+<div id="ficha">
+  <button class="x" id="cerrarFicha">×</button>
+  <div class="t" id="fTitulo"></div>
+  <div class="g" id="fModelo"></div>
+  <div class="emer" id="fEmer" style="display:none"></div>
+  <div class="datos">
+    <div><span>Altura</span><div id="fAlt"></div></div>
+    <div><span>Sobre el suelo</span><div id="fAgl"></div></div>
+    <div><span>Velocidad</span><div id="fVel"></div></div>
+  </div>
+</div>
+<script src="maplibre-gl.js"></script>
+<script>
+"use strict";
+// Puente con la app (Android). Si se abre en una compu, no hace nada.
+const app = window.MiRadar || { cerrar() { history.back(); }, movido() {}, listo() {} };
+
+let aviones = [];     // lo último que mandó la app
+let elegido = null;   // hex del avión tocado
+let listo = false;
+
+const mapa = new maplibregl.Map({
+  container: "mapa",
+  center: [-68.8458, -32.8895], zoom: 9, pitch: 60, bearing: 0, maxPitch: 80,
+  attributionControl: { compact: true },
+  style: {
+    version: 8,
+    sources: {
+      satelite: {
+        type: "raster", tileSize: 256, maxzoom: 18,
+        tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+        attribution: "Imagen © Esri, Maxar, Earthstar Geographics"
+      },
+      terreno: {
+        type: "raster-dem", tileSize: 256, maxzoom: 15, encoding: "terrarium",
+        tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+        attribution: "Relieve: Mapzen / AWS Terrain Tiles"
+      },
+      sombras: {
+        type: "raster-dem", tileSize: 256, maxzoom: 15, encoding: "terrarium",
+        tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"]
+      },
+      aviones: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      palos: { type: "geojson", data: { type: "FeatureCollection", features: [] } }
+    },
+    terrain: { source: "terreno", exaggeration: 1 },
+    layers: [
+      { id: "fondo", type: "background", paint: { "background-color": "#0b1520" } },
+      { id: "satelite", type: "raster", source: "satelite" },
+      { id: "sombras", type: "hillshade", source: "sombras", paint: { "hillshade-exaggeration": 0.35, "hillshade-shadow-color": "#000000" } },
+      { id: "palos", type: "fill-extrusion", source: "palos", paint: {
+          "fill-extrusion-color": ["get", "color"], "fill-extrusion-base": 0,
+          "fill-extrusion-height": ["get", "alto"], "fill-extrusion-opacity": 0.45 } },
+      { id: "aviones", type: "fill-extrusion", source: "aviones", paint: {
+          "fill-extrusion-color": ["get", "color"], "fill-extrusion-base": ["get", "base"],
+          "fill-extrusion-height": ["get", "alto"], "fill-extrusion-opacity": 0.95,
+          "fill-extrusion-vertical-gradient": true } }
+    ]
+  }
+});
+mapa.addControl(new maplibregl.NavigationControl({ visualizePitch: true, showZoom: false }), "top-right");
+
+// ---------- geometría ----------
+const M_POR_GRADO = 111320;
+
+/** Mueve un punto [lon, lat] unos metros hacia adelante (rumbo) y al costado. */
+function mover(lon, lat, rumboRad, adelante, costado) {
+  const dn = adelante * Math.cos(rumboRad) - costado * Math.sin(rumboRad);
+  const de = adelante * Math.sin(rumboRad) + costado * Math.cos(rumboRad);
+  return [lon + de / (M_POR_GRADO * Math.cos(lat * Math.PI / 180)), lat + dn / M_POR_GRADO];
+}
+
+/** Silueta de avión (vista desde arriba) de largo L metros, apuntando al rumbo. */
+function silueta(lon, lat, rumbo, L) {
+  const r = (rumbo || 0) * Math.PI / 180;
+  const p = [
+    [0.50, 0], [0.30, 0.06], [0.08, 0.07], [0.02, 0.48], [-0.10, 0.48], [-0.10, 0.07],
+    [-0.38, 0.05], [-0.48, 0.20], [-0.52, 0.20], [-0.50, 0], [-0.52, -0.20], [-0.48, -0.20],
+    [-0.38, -0.05], [-0.10, -0.07], [-0.10, -0.48], [0.02, -0.48], [0.08, -0.07], [0.30, -0.06], [0.50, 0]
+  ];
+  return [p.map(([a, c]) => mover(lon, lat, r, a * L, c * L))];
+}
+
+function cuadrado(lon, lat, lado) {
+  const h = lado / 2;
+  return [[mover(lon, lat, 0, h, -h), mover(lon, lat, 0, h, h), mover(lon, lat, 0, -h, h), mover(lon, lat, 0, -h, -h), mover(lon, lat, 0, h, -h)]];
+}
+
+/** Altura del terreno (m sobre el mar) en un punto, si ya se cargó. */
+function suelo(lon, lat) {
+  try {
+    if (!mapa.terrain) return 0;
+    const e = mapa.terrain.getElevationForLngLatZoom(new maplibregl.LngLat(lon, lat), mapa.transform.tileZoom);
+    return isFinite(e) ? e : 0;
+  } catch (e) { return 0; }
+}
+
+/** Tamaño del avión según el zoom, para que se vea siempre (en metros). */
+function largoAvion() {
+  const z = mapa.getZoom();
+  return Math.max(150, Math.min(20000, 1800 * Math.pow(2, 10 - z)));
+}
+
+function dibujar() {
+  if (!listo) return;
+  const L = largoAvion();
+  const cuerpos = [], palos = [];
+  for (const a of aviones) {
+    const piso = suelo(a.lon, a.lat);
+    // la altura del avión es sobre el nivel del mar; el mapa la necesita sobre el suelo
+    let agl = a.tierra || a.alt == null ? 0 : Math.max(0, a.alt - piso);
+    const grosor = L * 0.12;
+    const sel = a.hex === elegido;
+    const color = sel ? "#ff3d00" : a.color;
+    const props = { hex: a.hex, color, base: agl, alto: agl + grosor };
+    cuerpos.push({ type: "Feature", properties: props, geometry: { type: "Polygon", coordinates: silueta(a.lon, a.lat, a.rumbo, sel ? L * 1.3 : L) } });
+    if (agl > grosor) palos.push({ type: "Feature", properties: { color, alto: agl }, geometry: { type: "Polygon", coordinates: cuadrado(a.lon, a.lat, L * 0.035) } });
+  }
+  mapa.getSource("aviones").setData({ type: "FeatureCollection", features: cuerpos });
+  mapa.getSource("palos").setData({ type: "FeatureCollection", features: palos });
+  document.getElementById("cuantos").textContent = aviones.length + " aviones · altura real sobre el relieve";
+  if (elegido) mostrarFicha(aviones.find(a => a.hex === elegido));
+}
+
+// ---------- ficha ----------
+function miles(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, "."); }
+function mostrarFicha(a) {
+  const f = document.getElementById("ficha");
+  if (!a) { f.style.display = "none"; return; }
+  f.style.display = "block";
+  document.getElementById("fTitulo").textContent = a.titulo;
+  document.getElementById("fModelo").textContent = a.modelo || "";
+  const e = document.getElementById("fEmer");
+  if (a.emergencia) { e.style.display = "block"; e.textContent = "🚨 " + a.squawk + " · " + a.emergencia; } else e.style.display = "none";
+  document.getElementById("fAlt").textContent = a.tierra ? "en tierra" : (a.alt == null ? "—" : miles(a.alt) + " m");
+  const agl = a.tierra || a.alt == null ? null : Math.max(0, a.alt - suelo(a.lon, a.lat));
+  document.getElementById("fAgl").textContent = agl == null ? "—" : miles(agl) + " m";
+  document.getElementById("fVel").textContent = a.vel == null ? "—" : miles(a.vel) + " km/h";
+}
+
+mapa.on("click", (ev) => {
+  const t = mapa.queryRenderedFeatures([[ev.point.x - 14, ev.point.y - 14], [ev.point.x + 14, ev.point.y + 14]], { layers: ["aviones"] });
+  elegido = t.length ? t[0].properties.hex : null;
+  mostrarFicha(aviones.find(a => a.hex === elegido));
+  dibujar();
+});
+document.getElementById("cerrarFicha").onclick = () => { elegido = null; mostrarFicha(null); dibujar(); };
+document.getElementById("btnCerrar").onclick = () => app.cerrar();
+document.getElementById("btnInclinar").onclick = () => {
+  mapa.easeTo({ pitch: mapa.getPitch() > 30 ? 0 : 65, duration: 900 });
+};
+
+mapa.on("load", () => {
+  listo = true;
+  document.getElementById("aviso").style.display = "none";
+  dibujar();
+  app.listo();
+});
+mapa.on("zoomend", dibujar);
+// cuando termina de bajar el relieve, recalcula la altura sobre el suelo
+let pendiente = null;
+mapa.on("idle", () => { if (!pendiente) pendiente = setTimeout(() => { pendiente = null; dibujar(); }, 300); });
+mapa.on("moveend", () => { const c = mapa.getCenter(); app.movido(c.lat, c.lng, mapa.getZoom()); });
+mapa.on("error", (e) => { console.log("Mapa 3D: " + (e && e.error && e.error.message)); });
+
+// ---------- lo que llama la app ----------
+window.actualizar = function (lista) {
+  aviones = Array.isArray(lista) ? lista : [];
+  dibujar();
+};
+window.centrar = function (lat, lon, zoom, hex) {
+  elegido = hex || null;
+  mapa.jumpTo({ center: [lon, lat], zoom: Math.max(5, Math.min(zoom || 9, 15)), pitch: 60 });
+  dibujar();
+};
+// para los tests
+window._silueta = silueta; window._mover = mover;
+</script>
+</body>
+</html>

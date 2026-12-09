@@ -36,8 +36,11 @@ fun avionesParaAvisar(
 ): List<Avion> = aviones.filter { a ->
     !a.enTierra &&
         distanciaKm(a.lat, a.lon, latRef, lonRef) <= RADIO_AVISO_KM &&
-        (avisados[a.hex]?.let { ahora - it > repetirMs } ?: true)
+        (avisados[claveAviso(a)]?.let { ahora - it > repetirMs } ?: true)
 }
+
+/** Si un avión declara emergencia se avisa aparte, aunque ya se haya avisado que pasaba. */
+fun claveAviso(a: Avion): String = if (a.emergencia != null) "!" + a.hex else a.hex
 
 /**
  * Vigía: mira el cielo de Mendoza cada 60 segundos aunque la app esté cerrada,
@@ -80,7 +83,7 @@ class VigiaService : Service() {
         val nuevos = avionesParaAvisar(aviones, avisados, ahora, MENDOZA_LAT, MENDOZA_LON)
         if (nuevos.isNotEmpty()) runCatching { Rutas.completar(nuevos) }
         for (a in nuevos) {
-            avisados[a.hex] = ahora
+            avisados[claveAviso(a)] = ahora
             val (titulo, cuerpo) = textoAviso(a, Rutas.de(a.vuelo))
             val abrir = PendingIntent.getActivity(
                 this, a.hex.hashCode(),

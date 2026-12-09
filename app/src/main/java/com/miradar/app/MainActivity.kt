@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -143,6 +145,11 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
     var datosTablero by remember { mutableStateOf<Tablero?>(null) }
     var buscando by remember { mutableStateOf(false) }
     var cuentaAbierta by remember { mutableStateOf(false) }
+    var mundoAbierto by remember { mutableStateOf(false) }
+    var vista3d by remember { mutableStateOf(false) }
+    var sats by remember { mutableStateOf<List<Sgp4>>(emptyList()) }
+    var satElegido by remember { mutableStateOf<Int?>(null) }
+    var avisoSat by remember { mutableStateOf(Satelites.avisoActivo(contexto)) }
     val pedidos = remember { Channel<Unit>(Channel.CONFLATED) }
     val prefs = remember { contexto.getSharedPreferences("miradar", android.content.Context.MODE_PRIVATE) }
     var ajustes by remember { mutableStateOf(Ajustes.cargar(prefs)) }
@@ -248,6 +255,10 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
         else Toast.makeText(contexto, "Sin permiso de notificaciones no te puedo avisar", Toast.LENGTH_LONG).show()
     }
 
+    val permisoNotifSat = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (!ok) Toast.makeText(contexto, "Sin permiso de notificaciones no te puedo avisar", Toast.LENGTH_LONG).show()
+    }
+
     fun alternarVigia() {
         if (vigia) {
             VigiaService.detener(contexto); vigia = false
@@ -315,7 +326,21 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
         val seg = ((tick - (ultima ?: tick)) / 1000.0).coerceIn(0.0, 60.0)
         aviones.map { it.estimarDespuesDe(seg, marcar = false) }
     }
-    val visibles = remember(mostrados, ajustes) { mostrados.filter { ajustes.muestra(it) || it.hex == elegido || it.hex == siguiendo } }
+    val visibles = remember(mostrados, ajustes) { mostrados.filter { ajustes.muestra(it) || it.hex == elegido || it.hex == siguiendo || it.emergencia != null } }
+
+    // Satélites: datos de CelesTrak (se renuevan cada 12 h) y posición calculada en el celu
+    LaunchedEffect(ajustes.satelites) {
+        if (ajustes.satelites) {
+            if (sats.isEmpty()) sats = Satelites.guardados(contexto)
+            sats = runCatching { Satelites.cargar(contexto) }.getOrDefault(sats)
+            if (avisoSat != 0) AvisoSatelite.programar(contexto)
+        } else satElegido = null
+    }
+    val puntosSat = remember(sats, tick, ajustes.satelites) {
+        if (!ajustes.satelites) emptyList()
+        else sats.mapNotNull { p -> p.en(tick)?.let { p to Geo.puntoDebajo(it, tick) } }
+    }
+    LaunchedEffect(elegido) { if (elegido != null) satElegido = null }
 
     // Si llega un aviso con la app abierta, centra en Mendoza y busca el avión
     LaunchedEffect(hexPedido.value) {
@@ -402,7 +427,7 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
             update = { mv ->
                 mv.overlays.clear()
                 mv.overlays.add(MapEventsOverlay(object : MapEventsReceiver {
-                    override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean { elegido = null; return true }
+                    override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean { elegido = null; satElegido = null; return true }
                     override fun longPressHelper(p: GeoPoint?): Boolean = false
                 }))
                 @Suppress("UNUSED_EXPRESSION") rutasVersion // redibuja cuando llegan rutas nuevas
@@ -461,11 +486,47 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
                     }
                 }
 
+                // Satélites (y la traza en el piso del elegido)
+                if (ajustes.satelites) {
+                    val dens = contexto.resources.displayMetrics.density
+                    satElegido?.let { n ->
+                        sats.firstOrNull { it.e.norad == n }?.let { p ->
+                            for (tramo in trazaSatelite(p, tick - 45 * 60_000L, tick + 95 * 60_000L)) {
+                                mv.overlays.add(Polyline(mv).apply {
+                                    setPoints(tramo.map { GeoPoint(it.first, it.second) })
+                                    outlinePaint.color = 0xCC00E5FF.toInt()
+                                    outlinePaint.strokeWidth = 2.5f * dens
+                                    outlinePaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(10 * dens, 7 * dens), 0f)
+                                    setOnClickListener { _, _, _ -> false }
+                                })
+                            }
+                        }
+                    }
+                    for ((p, pt) in puntosSat) {
+                        val sel = p.e.norad == satElegido
+                        val principal = Satelites.esPrincipal(p.e)
+                        mv.overlays.add(Marker(mv).apply {
+                            position = GeoPoint(pt.lat, pt.lon)
+                            icon = iconos.getOrPut("sat-$principal-$sel") { iconoSatelite(contexto, principal, sel) }
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            setInfoWindow(null)
+                            setOnMarkerClickListener { _, _ -> satElegido = p.e.norad; elegido = null; true }
+                        })
+                        if (principal || sel) mv.overlays.add(Marker(mv).apply {
+                            position = GeoPoint(pt.lat, pt.lon)
+                            icon = iconos.getOrPut("satnom-${p.e.norad}") { etiquetaSatelite(contexto, Satelites.nombreCorto(p.e)) }
+                            setAnchor(-0.25f, 0.5f)
+                            setInfoWindow(null)
+                            setOnMarkerClickListener { _, _ -> satElegido = p.e.norad; elegido = null; true }
+                        })
+                    }
+                }
+
                 if (ubicacionOn && ajustes.ubicacion) mv.overlays.add(yo)
                 val conEtiqueta = ajustes.etiquetas != Etiquetas.NINGUNA && visibles.size <= 80 && zoom >= 6.5
                 for (a in visibles) {
                     val sel = a.hex == elegido || a.hex == siguiendo
-                    val color = if (sel) ROJO_ELEGIDO else AMARILLO_RADAR
+                    val color = colorEnMapa(a.squawk, a.militar, sel, AMARILLO_RADAR, ROJO_ELEGIDO)
                     val clave = "$color-$sel-${a.esLiviano}"
                     val m = Marker(mv).apply {
                         position = GeoPoint(a.lat, a.lon)
@@ -477,12 +538,13 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
                         setOnMarkerClickListener { _, _ -> elegido = a.hex; true }
                     }
                     mv.overlays.add(m)
-                    if (conEtiqueta || sel) {
-                        val texto = (if (ajustes.etiquetas == Etiquetas.AEROLINEA) Modelos.aerolinea(a.vuelo) else null)
+                    if (conEtiqueta || sel || a.emergencia != null) {
+                        val texto = if (a.emergencia != null) "🚨 ${a.squawk} ${a.titulo}"
+                            else (if (ajustes.etiquetas == Etiquetas.AEROLINEA) Modelos.aerolinea(a.vuelo) else null)
                             ?: Rutas.de(a.vuelo)?.codigos ?: a.vuelo ?: a.matricula ?: continue
                         mv.overlays.add(Marker(mv).apply {
                             position = GeoPoint(a.lat, a.lon)
-                            icon = etiquetaVuelo(contexto, texto, sel)
+                            icon = etiquetaVuelo(contexto, texto, sel || a.emergencia != null)
                             setAnchor(-0.32f, 0.5f) // a la derecha del avión
                             setInfoWindow(null)
                             setOnMarkerClickListener { _, _ -> elegido = a.hex; true }
@@ -568,6 +630,12 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
             SmallFloatingActionButton(onClick = { pedidos.trySend(Unit) }) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Actualizar ahora")
             }
+            SmallFloatingActionButton(onClick = { mundoAbierto = true }) {
+                Icon(Icons.Filled.Warning, contentDescription = "Emergencias y militares en el mundo")
+            }
+            SmallFloatingActionButton(onClick = { vista3d = true }) {
+                Text("3D", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
             SmallFloatingActionButton(
                 onClick = { alternarVigia() },
                 containerColor = if (vigia) Color(0xFF00897B) else MaterialTheme.colorScheme.primaryContainer
@@ -597,13 +665,38 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
             }
         }
 
-        if (avionSel == null) {
+        // Ficha del satélite elegido
+        val satSel = if (avionSel == null) sats.firstOrNull { it.e.norad == satElegido } else null
+        if (satSel != null) {
+            val aca = if (ubicacionOn && ajustes.ubicacion) yo.myLocation else null
+            val latObs = aca?.latitude ?: VigiaService.MENDOZA_LAT
+            val lonObs = aca?.longitude ?: VigiaService.MENDOZA_LON
+            Box(Modifier.align(Alignment.BottomCenter)) {
+                FichaSatelite(satSel, tick, latObs, lonObs, enMendoza = aca == null || distanciaKm(latObs, lonObs, VigiaService.MENDOZA_LAT, VigiaService.MENDOZA_LON) < 60,
+                    avisoOn = avisoSat == satSel.e.norad,
+                    alternarAviso = {
+                        if (avisoSat == satSel.e.norad) {
+                            avisoSat = 0; Satelites.guardarAviso(contexto, 0, latObs, lonObs)
+                            Toast.makeText(contexto, "Aviso apagado", Toast.LENGTH_SHORT).show()
+                        } else {
+                            if (Build.VERSION.SDK_INT >= 33 &&
+                                ContextCompat.checkSelfPermission(contexto, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            ) permisoNotifSat.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            avisoSat = satSel.e.norad; Satelites.guardarAviso(contexto, satSel.e.norad, latObs, lonObs)
+                            Toast.makeText(contexto, "Te aviso 5 minutos antes de cada paso que se vea", Toast.LENGTH_LONG).show()
+                        }
+                    }) { satElegido = null }
+            }
+        }
+
+        if (avionSel == null && satSel == null) {
             Text(
                 buildString {
                     append(if (ajustes.tipo == TipoMapa.NORMAL || ajustes.tipo == TipoMapa.BLANCO_NEGRO) "© OpenStreetMap" else "Mapa © Esri")
                     if (ajustes.cartas && capaCartas != null) append(" · © openAIP")
                     if (ajustes.fir) append(" · FIR: VATSIM CC BY-SA")
                     append(" · datos adsb.lol / adsb.fi / OpenSky")
+                    if (ajustes.satelites) append(" · satélites CelesTrak")
                 },
                 color = Color.White, fontSize = 10.sp,
                 modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding()
@@ -632,6 +725,34 @@ fun PantallaRadar(hexPedido: MutableState<String?>) {
                 mapa.controller.animateTo(GeoPoint(ap.lat, ap.lon), 9.0, 800L)
                 tablero = ap
             }
+        }
+
+        // Emergencias y militares en el mundo
+        if (mundoAbierto) {
+            val aca = yo.myLocation
+            PanelMundo(aca?.latitude ?: VigiaService.MENDOZA_LAT, aca?.longitude ?: VigiaService.MENDOZA_LON,
+                cerrar = { mundoAbierto = false }) { a ->
+                mundoAbierto = false
+                aviones = juntarAviones(aviones, listOf(a))
+                elegido = a.hex
+                siguiendo = null
+                moverMapa(GeoPoint(a.lat, a.lon), maxOf(mapa.zoomLevelDouble, 8.0))
+                pedidos.trySend(Unit)
+            }
+        }
+
+        // Vista 3D
+        if (vista3d) {
+            BackHandler { vista3d = false }
+            val c = mapa.mapCenter
+            Vista3D(visibles, c.latitude, c.longitude, mapa.zoomLevelDouble, siguiendo ?: elegido,
+                alMover = { la, lo, z ->
+                    // si te movés en 3D, el radar busca aviones en esa zona
+                    siguiendo = null
+                    mapa.controller.setZoom((z + 1).coerceIn(5.0, 14.0))
+                    mapa.controller.setCenter(GeoPoint(la, lo))
+                    pedidos.trySend(Unit)
+                }) { vista3d = false }
         }
 
         // Tablero de llegadas y salidas
@@ -674,9 +795,13 @@ fun FichaAvion(
                     if (modelo.isNotEmpty()) Text(modelo, color = Color(0xFFB0BEC5), fontSize = 14.sp)
                     (Modelos.aerolinea(a.vuelo) ?: a.operador)?.let { Text(it, color = Color(0xFFB0BEC5), fontSize = 13.sp) }
                 }
-                if (a.militar) Etiqueta("MILITAR", Color(0xFF2E7D32))
+                if (a.militar) Etiqueta("MILITAR", Color(0xFF558B2F))
                 if (a.estimado) { Spacer(Modifier.width(4.dp)); Etiqueta("ESTIMADO", Color(0xFF546E7A)) }
                 IconButton(onClick = cerrar) { Icon(Icons.Filled.Close, "Cerrar", tint = Color.White) }
+            }
+            a.emergencia?.let {
+                Text("🚨 ${a.squawk} · $it", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                    modifier = Modifier.padding(top = 8.dp).fillMaxWidth().background(Color(0xFFD50000), RoundedCornerShape(8.dp)).padding(10.dp))
             }
             ruta?.let { BloqueRuta(it, a) }
             Spacer(Modifier.height(10.dp))
@@ -965,7 +1090,8 @@ private fun Leyenda(modifier: Modifier, visible: Boolean) {
                 0xFFFBC02D to "1.500 a 4.500 m",
                 0xFF1E88E5 to "4.500 a 9.000 m",
                 0xFF8E24AA to "más de 9.000 m",
-                0xFF2E7D32 to "militar",
+                0xFF9CCC65 to "militar",
+                0xFFFF1744 to "emergencia",
             ).forEach { (c, t) ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(10.dp).background(Color(c), CircleShape))

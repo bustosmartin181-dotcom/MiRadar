@@ -170,6 +170,24 @@ object Fuentes {
         return ParserAdsb.parsear(r.getOrThrow().cuerpo)
     }
 
+    /** Pide una lista primero a adsb.fi y, si falla, a adsb.lol (así no gasta las consultas de adsb.lol). */
+    private suspend fun mundial(rutaFi: String, rutaLol: String): List<Avion> {
+        val r = runCatching { pedir("https://opendata.adsb.fi/api/v2/$rutaFi") }
+            .recoverCatching { pedir("https://api.adsb.lol/v2/$rutaLol") }
+        return ParserAdsb.parsear(r.getOrThrow().cuerpo)
+    }
+
+    /** Aviones declarando emergencia (7700, 7600 o 7500) en todo el mundo, ahora. */
+    suspend fun emergenciasMundo(): List<Avion> = coroutineScope {
+        val pedidos = SQUAWKS_EMERGENCIA.map { c -> async { runCatching { mundial("sqk/$c", "sqk/$c") } } }
+        val res = pedidos.map { it.await() }
+        if (res.all { it.isFailure }) throw res.first().exceptionOrNull() ?: ErrorRadar("Sin conexión")
+        res.flatMap { it.getOrNull().orEmpty() }
+    }
+
+    /** Aviones militares en todo el mundo, ahora. */
+    suspend fun militaresMundo(): List<Avion> = mundial("mil", "mil").map { it.copy(militar = true) }
+
     private class Respuesta(val cuerpo: String, val restantes: Int?)
 
     private suspend fun pedir(direccion: String, autorizacion: String? = null): Respuesta = withContext(Dispatchers.IO) {

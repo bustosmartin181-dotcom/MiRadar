@@ -48,6 +48,8 @@ data class Avion(
     val velocidadKmh: Int? get() = velocidadNudos?.let { (it * 1.852).roundToInt() }
     val ascensoMs: Double? get() = ascensoPiesMin?.let { it * 0.3048 / 60.0 }
     val titulo: String get() = vuelo ?: matricula ?: hex.uppercase()
+    /** Emergencia declarada con el transpondedor (7700, 7600, 7500), o null. */
+    val emergencia: String? get() = emergenciaDe(squawk)
 }
 
 data class Consulta(val aviones: List<Avion>, val consultasRestantes: Int?)
